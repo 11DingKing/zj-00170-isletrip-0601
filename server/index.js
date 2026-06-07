@@ -213,24 +213,55 @@ app.get("/api/bus", (req, res) => {
 });
 
 app.get("/api/orders", (req, res) => {
-  expireReservedOrders();
-  const orders = db
-    .prepare(
-      `
-    SELECT * FROM orders
-    WHERE user_id = ?
-    ORDER BY reserved_at DESC
-  `,
-    )
-    .all(DEMO_USER_ID);
-  for (const o of orders) {
-    if (o.status === "verified") {
-      o.verification = db
-        .prepare("SELECT * FROM verifications WHERE order_id = ?")
-        .get(o.id);
-    }
+  try {
+    expireReservedOrders();
+    const rawOrders = db
+      .prepare(
+        `
+      SELECT * FROM orders
+      WHERE user_id = ?
+      ORDER BY reserved_at DESC
+    `,
+      )
+      .all(DEMO_USER_ID);
+    const orders = rawOrders.map((o) => {
+      const safeOrder = {
+        id: o.id || "",
+        user_id: o.user_id || "",
+        item_type: o.item_type || "",
+        item_id: o.item_id || "",
+        item_name: o.item_name || "未命名项目",
+        quantity: typeof o.quantity === "number" ? o.quantity : 1,
+        unit_price: typeof o.unit_price === "number" ? o.unit_price : 0,
+        total_price: typeof o.total_price === "number" ? o.total_price : 0,
+        date: o.date || "",
+        time_slot: o.time_slot || "",
+        status: o.status || "",
+        reserved_at:
+          typeof o.reserved_at === "number" ? o.reserved_at : Date.now(),
+        paid_at: typeof o.paid_at === "number" ? o.paid_at : null,
+        expired_at: typeof o.expired_at === "number" ? o.expired_at : null,
+      };
+      if (safeOrder.status === "verified") {
+        const v = db
+          .prepare("SELECT * FROM verifications WHERE order_id = ?")
+          .get(o.id);
+        if (v) {
+          safeOrder.verification = {
+            id: v.id || "",
+            verified_at:
+              typeof v.verified_at === "number" ? v.verified_at : Date.now(),
+            verifier: v.verifier || "工作人员",
+          };
+        }
+      }
+      return safeOrder;
+    });
+    res.json(orders);
+  } catch (e) {
+    console.error("[orders] 查询出错:", e);
+    res.json([]);
   }
-  res.json(orders);
 });
 
 app.post("/api/orders", (req, res) => {
@@ -483,76 +514,162 @@ app.post("/api/orders/:id/cancel", (req, res) => {
 });
 
 app.get("/api/timeline", (req, res) => {
-  expireReservedOrders();
-  const orders = db
-    .prepare(
-      `
-    SELECT * FROM orders
-    WHERE user_id = ? AND status IN ('reserved', 'paid', 'verified')
-    ORDER BY date, time_slot
-  `,
-    )
-    .all(DEMO_USER_ID);
+  try {
+    expireReservedOrders();
+    const orders = db
+      .prepare(
+        `
+      SELECT * FROM orders
+      WHERE user_id = ? AND status IN ('reserved', 'paid', 'verified')
+      ORDER BY date, time_slot
+    `,
+      )
+      .all(DEMO_USER_ID);
 
-  const timeline = orders.map((o) => ({
-    id: o.id,
-    title: o.item_name,
-    date: o.date,
-    time: o.time_slot,
-    type: o.item_type,
-    status: o.status,
-    quantity: o.quantity,
-    total_price: o.total_price,
-  }));
-  res.json(timeline);
+    const timeline = orders.map((o) => ({
+      id: o.id || "",
+      title: o.item_name || "未命名项目",
+      date: o.date || "",
+      time: o.time_slot || "",
+      type: o.item_type || "",
+      status: o.status || "",
+      quantity: typeof o.quantity === "number" ? o.quantity : 1,
+      total_price: typeof o.total_price === "number" ? o.total_price : 0,
+    }));
+    res.json(timeline);
+  } catch (e) {
+    console.error("[timeline] 查询出错:", e);
+    res.json([]);
+  }
 });
 
 app.get("/api/favorites", (req, res) => {
-  const favs = db
-    .prepare("SELECT * FROM favorites WHERE user_id = ?")
-    .all(DEMO_USER_ID);
-  const result = [];
-  for (const f of favs) {
-    if (f.item_type === "spot") {
-      const item = db
-        .prepare(
-          "SELECT id, name, type, cover_image, rating FROM spots WHERE id = ?",
-        )
-        .get(f.item_id);
-      if (item) result.push({ ...f, item });
-    } else if (f.item_type === "homestay") {
-      const item = db
-        .prepare(
-          "SELECT id, name, cover_image, rating FROM homestays WHERE id = ?",
-        )
-        .get(f.item_id);
-      if (item) result.push({ ...f, item });
-    } else if (f.item_type === "activity") {
-      const item = db
-        .prepare(
-          "SELECT id, name, type, cover_image, rating FROM activities WHERE id = ?",
-        )
-        .get(f.item_id);
-      if (item) result.push({ ...f, item });
+  try {
+    const favs = db
+      .prepare(
+        "SELECT * FROM favorites WHERE user_id = ? ORDER BY created_at DESC",
+      )
+      .all(DEMO_USER_ID);
+    const result = [];
+    for (const f of favs) {
+      if (!f.item_type || !f.item_id) continue;
+      if (f.item_type === "spot") {
+        const item = db
+          .prepare(
+            "SELECT id, name, type, cover_image, rating, status FROM spots WHERE id = ? AND status = ?",
+          )
+          .get(f.item_id, "active");
+        if (item) {
+          result.push({
+            id: f.id,
+            item_type: f.item_type,
+            item_id: f.item_id,
+            created_at: f.created_at,
+            item: {
+              id: item.id,
+              name: item.name || "未知景点",
+              type: item.type || "",
+              cover_image: item.cover_image || "",
+              rating: typeof item.rating === "number" ? item.rating : 0,
+            },
+          });
+        }
+      } else if (f.item_type === "homestay") {
+        const item = db
+          .prepare(
+            "SELECT id, name, cover_image, rating, status FROM homestays WHERE id = ? AND status = ?",
+          )
+          .get(f.item_id, "active");
+        if (item) {
+          result.push({
+            id: f.id,
+            item_type: f.item_type,
+            item_id: f.item_id,
+            created_at: f.created_at,
+            item: {
+              id: item.id,
+              name: item.name || "未知民宿",
+              type: "民宿",
+              cover_image: item.cover_image || "",
+              rating: typeof item.rating === "number" ? item.rating : 0,
+            },
+          });
+        }
+      } else if (f.item_type === "activity") {
+        const item = db
+          .prepare(
+            "SELECT id, name, type, cover_image, rating, status FROM activities WHERE id = ? AND status = ?",
+          )
+          .get(f.item_id, "active");
+        if (item) {
+          result.push({
+            id: f.id,
+            item_type: f.item_type,
+            item_id: f.item_id,
+            created_at: f.created_at,
+            item: {
+              id: item.id,
+              name: item.name || "未知活动",
+              type: item.type || "",
+              cover_image: item.cover_image || "",
+              rating: typeof item.rating === "number" ? item.rating : 0,
+            },
+          });
+        }
+      }
     }
+    res.json(result);
+  } catch (e) {
+    console.error("[favorites] 查询出错:", e);
+    res.json([]);
   }
-  res.json(result);
 });
 
 app.post("/api/favorites/toggle", (req, res) => {
-  const { item_type, item_id } = req.body;
-  const existing = db
-    .prepare(
-      `
-    SELECT id FROM favorites WHERE user_id = ? AND item_type = ? AND item_id = ?
-  `,
-    )
-    .get(DEMO_USER_ID, item_type, item_id);
+  try {
+    const { item_type, item_id } = req.body || {};
+    if (!item_type || !item_id) {
+      return res.status(400).json({ error: "缺少参数" });
+    }
+    if (!["spot", "homestay", "activity"].includes(item_type)) {
+      return res.status(400).json({ error: "无效的收藏类型" });
+    }
 
-  if (existing) {
-    db.prepare("DELETE FROM favorites WHERE id = ?").run(existing.id);
-    res.json({ ok: true, favorited: false });
-  } else {
+    const existing = db
+      .prepare(
+        `
+      SELECT id FROM favorites WHERE user_id = ? AND item_type = ? AND item_id = ?
+    `,
+      )
+      .get(DEMO_USER_ID, item_type, item_id);
+
+    if (existing) {
+      db.prepare("DELETE FROM favorites WHERE id = ?").run(existing.id);
+      return res.json({ ok: true, favorited: false });
+    }
+
+    let itemExists = false;
+    if (item_type === "spot") {
+      const r = db
+        .prepare("SELECT id FROM spots WHERE id = ? AND status = ?")
+        .get(item_id, "active");
+      itemExists = !!r;
+    } else if (item_type === "homestay") {
+      const r = db
+        .prepare("SELECT id FROM homestays WHERE id = ? AND status = ?")
+        .get(item_id, "active");
+      itemExists = !!r;
+    } else if (item_type === "activity") {
+      const r = db
+        .prepare("SELECT id FROM activities WHERE id = ? AND status = ?")
+        .get(item_id, "active");
+      itemExists = !!r;
+    }
+
+    if (!itemExists) {
+      return res.status(400).json({ error: "该项目不存在或已下架" });
+    }
+
     db.prepare(
       `
       INSERT INTO favorites (id, user_id, item_type, item_id, created_at)
@@ -560,6 +677,9 @@ app.post("/api/favorites/toggle", (req, res) => {
     `,
     ).run(uuidv4(), DEMO_USER_ID, item_type, item_id, Date.now());
     res.json({ ok: true, favorited: true });
+  } catch (e) {
+    console.error("[favorites/toggle] 操作出错:", e);
+    res.status(500).json({ error: "操作失败" });
   }
 });
 

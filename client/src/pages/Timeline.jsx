@@ -23,15 +23,22 @@ export default function Timeline() {
   useEffect(() => {
     api
       .get("/timeline")
-      .then((r) => setItems(r.data))
-      .catch(() => {});
+      .then((r) => {
+        const data = Array.isArray(r.data) ? r.data : [];
+        setItems(data.filter((i) => i && i.id));
+      })
+      .catch(() => setItems([]));
   }, []);
 
   const grouped = {};
-  items.forEach((i) => {
-    if (!grouped[i.date]) grouped[i.date] = [];
-    grouped[i.date].push(i);
-  });
+  if (Array.isArray(items)) {
+    items.forEach((i) => {
+      if (!i) return;
+      const key = i.date || "未安排";
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(i);
+    });
+  }
 
   const dates = Object.keys(grouped).sort();
 
@@ -75,23 +82,29 @@ export default function Timeline() {
             >
               {fmtDate(d)}
             </div>
-            {grouped[d].map((item, idx) => (
-              <div key={item.id} className="timeline-item">
-                <div className={`tl-dot ${item.status}`}>
-                  {typeIcon[item.type] || "•"}
-                </div>
-                <div className="tl-content">
-                  <div className="tl-date">
-                    {item.time || "全天"} · {statusText[item.status]}
+            {grouped[d].map((item, idx) => {
+              const qty = typeof item.quantity === "number" ? item.quantity : 1;
+              const price =
+                typeof item.total_price === "number" ? item.total_price : 0;
+              return (
+                <div key={item.id || idx} className="timeline-item">
+                  <div className={`tl-dot ${item.status || ""}`}>
+                    {typeIcon[item.type] || "•"}
                   </div>
-                  <div className="tl-title">{item.title}</div>
-                  <div className="tl-meta">
-                    <span>×{item.quantity} 人</span>
-                    {item.total_price > 0 && <span>¥{item.total_price}</span>}
+                  <div className="tl-content">
+                    <div className="tl-date">
+                      {item.time || "全天"} ·{" "}
+                      {statusText[item.status] || item.status || "未知状态"}
+                    </div>
+                    <div className="tl-title">{item.title || "未命名项目"}</div>
+                    <div className="tl-meta">
+                      <span>×{qty} 人</span>
+                      {price > 0 && <span>¥{price}</span>}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ))
       )}

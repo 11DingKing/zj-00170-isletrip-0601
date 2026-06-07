@@ -25,8 +25,11 @@ export default function Orders() {
   const load = () => {
     api
       .get("/orders")
-      .then((r) => setOrders(r.data))
-      .catch(() => {});
+      .then((r) => {
+        const data = Array.isArray(r.data) ? r.data : [];
+        setOrders(data.filter((o) => o && o.id));
+      })
+      .catch(() => setOrders([]));
   };
 
   const filtered =
@@ -86,59 +89,70 @@ export default function Orders() {
           <div className="empty">暂无订单</div>
         ) : (
           <div className="card-list">
-            {filtered.map((o) => (
-              <div key={o.id} className="order-card">
-                <div className="head">
-                  <div className="name">{o.item_name}</div>
-                  <span className={`status ${o.status}`}>
-                    {statusText[o.status]}
-                  </span>
-                </div>
-                <div className="meta-row">
-                  📅 {o.date} {o.time_slot && `· ${o.time_slot}`}
-                </div>
-                <div className="meta-row">
-                  👥 {o.quantity} 人 · 下单时间{" "}
-                  {new Date(o.reserved_at).toLocaleString("zh-CN", {
+            {filtered.map((o) => {
+              const qty = typeof o.quantity === "number" ? o.quantity : 1;
+              const price =
+                typeof o.total_price === "number" ? o.total_price : 0;
+              let reserveTimeStr = "";
+              if (o.reserved_at) {
+                const d = new Date(o.reserved_at);
+                if (!isNaN(d.getTime())) {
+                  reserveTimeStr = d.toLocaleString("zh-CN", {
                     month: "2-digit",
                     day: "2-digit",
                     hour: "2-digit",
                     minute: "2-digit",
-                  })}
-                </div>
-                <div className="foot">
-                  <div className="total">
-                    <span className="sm">合计 </span>¥{o.total_price}
+                  });
+                }
+              }
+              return (
+                <div key={o.id} className="order-card">
+                  <div className="head">
+                    <div className="name">{o.item_name || "未命名项目"}</div>
+                    <span className={`status ${o.status || ""}`}>
+                      {statusText[o.status] || o.status || "未知"}
+                    </span>
                   </div>
-                  <div className="btn-row">
-                    {o.status === "reserved" && (
-                      <>
-                        <button
-                          className="btn btn-outline btn-sm"
-                          onClick={() => doCancel(o.id)}
-                        >
-                          取消
-                        </button>
+                  <div className="meta-row">
+                    📅 {o.date || "--"} {o.time_slot && `· ${o.time_slot}`}
+                  </div>
+                  <div className="meta-row">
+                    👥 {qty} 人 · 下单时间 {reserveTimeStr || "--"}
+                  </div>
+                  <div className="foot">
+                    <div className="total">
+                      <span className="sm">合计 </span>¥{price}
+                    </div>
+                    <div className="btn-row">
+                      {o.status === "reserved" && (
+                        <>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => doCancel(o.id)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => setPayOrder(o)}
+                          >
+                            去支付
+                          </button>
+                        </>
+                      )}
+                      {o.status === "verified" && (
                         <button
                           className="btn btn-primary btn-sm"
-                          onClick={() => setPayOrder(o)}
+                          onClick={() => navigate(`/review/${o.id}`)}
                         >
-                          去支付
+                          写评价
                         </button>
-                      </>
-                    )}
-                    {o.status === "verified" && (
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => navigate(`/review/${o.id}`)}
-                      >
-                        写评价
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

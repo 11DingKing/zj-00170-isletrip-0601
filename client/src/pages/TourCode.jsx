@@ -8,29 +8,28 @@ export default function TourCode() {
   const { user, tourCode, showToast } = useApp();
   const [orders, setOrders] = useState([]);
 
-  useEffect(() => {
+  const loadOrders = () => {
     api
       .get("/orders")
-      .then((r) =>
-        setOrders(
-          r.data.filter((o) => ["paid", "verified"].includes(o.status)),
-        ),
-      )
-      .catch(() => {});
+      .then((r) => {
+        const data = Array.isArray(r.data) ? r.data : [];
+        const filtered = data.filter(
+          (o) => o && ["paid", "verified"].includes(o.status),
+        );
+        setOrders(filtered);
+      })
+      .catch(() => setOrders([]));
+  };
+
+  useEffect(() => {
+    loadOrders();
   }, []);
 
   const doVerify = async (orderId) => {
     try {
       await api.post(`/orders/${orderId}/verify`);
       showToast("核销成功");
-      api
-        .get("/orders")
-        .then((r) =>
-          setOrders(
-            r.data.filter((o) => ["paid", "verified"].includes(o.status)),
-          ),
-        )
-        .catch(() => {});
+      loadOrders();
     } catch (e) {
       showToast(e.response?.data?.error || "核销失败");
     }
@@ -66,46 +65,58 @@ export default function TourCode() {
           <div className="empty">暂无已支付订单</div>
         ) : (
           <div className="card-list">
-            {orders.map((o) => (
-              <div key={o.id} className="order-card">
-                <div className="head">
-                  <div className="name">{o.item_name}</div>
-                  <span className={`status ${o.status}`}>
-                    {o.status === "paid" ? "待核销" : "已核销"}
-                  </span>
-                </div>
-                <div className="meta-row">
-                  📅 {o.date} {o.time_slot && `· ${o.time_slot}`}
-                </div>
-                <div className="meta-row">👥 × {o.quantity} 人</div>
-                <div className="foot">
-                  <div className="total">¥{o.total_price}</div>
-                  {o.status === "paid" && (
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => doVerify(o.id)}
-                    >
-                      模拟核销
-                    </button>
-                  )}
-                  {o.status === "verified" && (
-                    <span style={{ fontSize: 12, color: "var(--success)" }}>
-                      ✓{" "}
-                      {new Date(o.verification?.verified_at).toLocaleString(
-                        "zh-CN",
-                        {
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        },
-                      )}{" "}
-                      已核销
+            {orders.map((o) => {
+              const qty = typeof o.quantity === "number" ? o.quantity : 1;
+              const price =
+                typeof o.total_price === "number" ? o.total_price : 0;
+              let verifyTimeStr = "";
+              if (o.verification?.verified_at) {
+                const ts = o.verification.verified_at;
+                const d = new Date(ts);
+                if (!isNaN(d.getTime())) {
+                  verifyTimeStr = d.toLocaleString("zh-CN", {
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  });
+                }
+              }
+              return (
+                <div key={o.id} className="order-card">
+                  <div className="head">
+                    <div className="name">{o.item_name || "未命名项目"}</div>
+                    <span className={`status ${o.status || ""}`}>
+                      {o.status === "paid"
+                        ? "待核销"
+                        : o.status === "verified"
+                          ? "已核销"
+                          : "未知"}
                     </span>
-                  )}
+                  </div>
+                  <div className="meta-row">
+                    📅 {o.date || "--"} {o.time_slot && `· ${o.time_slot}`}
+                  </div>
+                  <div className="meta-row">👥 × {qty} 人</div>
+                  <div className="foot">
+                    <div className="total">¥{price}</div>
+                    {o.status === "paid" && (
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => doVerify(o.id)}
+                      >
+                        模拟核销
+                      </button>
+                    )}
+                    {o.status === "verified" && (
+                      <span style={{ fontSize: 12, color: "var(--success)" }}>
+                        ✓ {verifyTimeStr ? `${verifyTimeStr} ` : ""}已核销
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

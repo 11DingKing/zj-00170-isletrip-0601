@@ -42,25 +42,38 @@ export default function App() {
     api
       .get("/user")
       .then((r) => {
-        setUser(r.data.user);
-        setTourCode(r.data.tourCode);
+        setUser(r.data?.user || null);
+        setTourCode(r.data?.tourCode || null);
       })
       .catch(() => showToast("服务连接失败"));
     api
       .get("/favorites")
-      .then((r) => setFavorites(r.data))
-      .catch(() => {});
+      .then((r) => {
+        const data = Array.isArray(r.data) ? r.data : [];
+        const safe = data.filter(
+          (f) => f && f.item_type && f.item_id && f.item,
+        );
+        setFavorites(safe);
+      })
+      .catch(() => setFavorites([]));
   }, []);
 
   const refreshFavorites = () => {
     api
       .get("/favorites")
-      .then((r) => setFavorites(r.data))
-      .catch(() => {});
+      .then((r) => {
+        const data = Array.isArray(r.data) ? r.data : [];
+        const safe = data.filter(
+          (f) => f && f.item_type && f.item_id && f.item,
+        );
+        setFavorites(safe);
+      })
+      .catch(() => setFavorites([]));
   };
 
   const isFavorited = (type, id) => {
-    return favorites.some((f) => f.item_type === type && f.item_id === id);
+    if (!Array.isArray(favorites)) return false;
+    return favorites.some((f) => f && f.item_type === type && f.item_id === id);
   };
 
   const toggleFavorite = async (type, id) => {

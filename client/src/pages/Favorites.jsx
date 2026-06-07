@@ -1,22 +1,34 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../App.jsx";
 
 export default function Favorites() {
   const navigate = useNavigate();
-  const { favorites, isFavorited, toggleFavorite } = useApp();
+  const { favorites, isFavorited, toggleFavorite, showToast } = useApp();
   const [tab, setTab] = useState("all");
 
+  const safeFavorites = Array.isArray(favorites)
+    ? favorites.filter((f) => f && f.item_type && f.item_id && f.item)
+    : [];
+
   const filtered =
-    tab === "all" ? favorites : favorites.filter((f) => f.item_type === tab);
+    tab === "all"
+      ? safeFavorites
+      : safeFavorites.filter((f) => f.item_type === tab);
 
   const goDetail = (f) => {
+    if (!f || !f.item_type || !f.item_id) return;
     const map = {
       spot: "/spot/",
       homestay: "/homestay/",
       activity: "/activity/",
     };
-    navigate(`${map[f.item_type]}${f.item_id}`);
+    const prefix = map[f.item_type];
+    if (!prefix) {
+      showToast("无效的收藏类型");
+      return;
+    }
+    navigate(`${prefix}${f.item_id}`);
   };
 
   return (
@@ -53,33 +65,63 @@ export default function Favorites() {
           </div>
         ) : (
           <div className="card-list">
-            {filtered.map((f) => (
-              <div key={f.id} className="item-card" onClick={() => goDetail(f)}>
-                <div className="cover">
-                  <img src={f.item?.cover_image} alt="" />
-                </div>
-                <div className="info">
-                  <div>
-                    <div className="title-row">
-                      <div className="title">{f.item?.name}</div>
-                      <button
-                        className={`fav ${isFavorited(f.item_type, f.item_id) ? "active" : ""}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavorite(f.item_type, f.item_id);
+            {filtered.map((f) => {
+              const item = f.item || {};
+              const favorited = isFavorited(f.item_type, f.item_id);
+              return (
+                <div
+                  key={f.id || f.item_id}
+                  className="item-card"
+                  onClick={() => goDetail(f)}
+                >
+                  <div className="cover">
+                    {item.cover_image ? (
+                      <img src={item.cover_image} alt="" />
+                    ) : (
+                      <div
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          background:
+                            "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: 32,
                         }}
                       >
-                        {isFavorited(f.item_type, f.item_id) ? "❤️" : "🤍"}
-                      </button>
-                    </div>
-                    {f.item?.type && <span className="tag">{f.item.type}</span>}
+                        🏝️
+                      </div>
+                    )}
                   </div>
-                  <div className="meta">
-                    <span className="rating">⭐ {f.item?.rating}</span>
+                  <div className="info">
+                    <div>
+                      <div className="title-row">
+                        <div className="title">{item.name || "未命名项目"}</div>
+                        <button
+                          className={`fav ${favorited ? "active" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleFavorite(f.item_type, f.item_id);
+                          }}
+                        >
+                          {favorited ? "❤️" : "🤍"}
+                        </button>
+                      </div>
+                      {item.type && <span className="tag">{item.type}</span>}
+                    </div>
+                    <div className="meta">
+                      <span className="rating">
+                        ⭐{" "}
+                        {typeof item.rating === "number"
+                          ? item.rating.toFixed(1)
+                          : "0.0"}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
