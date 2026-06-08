@@ -11,10 +11,13 @@ export default function Admin() {
   const [heatmap, setHeatmap] = useState(null);
   const [reputation, setReputation] = useState(null);
   const [warnings, setWarnings] = useState(null);
+  const [tnStats, setTnStats] = useState(null);
+  const [tnReviews, setTnReviews] = useState([]);
+  const [tnFilter, setTnFilter] = useState("pending");
 
   useEffect(() => {
     load();
-  }, [tab]);
+  }, [tab, tnFilter]);
 
   const load = () => {
     api
@@ -33,6 +36,38 @@ export default function Admin() {
       .get("/admin/warnings")
       .then((r) => setWarnings(r.data))
       .catch(() => {});
+    if (tab === "community" || tab === "tn-review") {
+      api
+        .get("/stats/travel-notes")
+        .then((r) => setTnStats(r.data))
+        .catch(() => {});
+    }
+    if (tab === "tn-review") {
+      api
+        .get("/travel-notes", { params: { status: tnFilter, page_size: 50 } })
+        .then((r) => setTnReviews(r.data))
+        .catch(() => setTnReviews([]));
+    }
+  };
+
+  const reviewNote = async (id, action, reason = "") => {
+    try {
+      await api.post(`/admin/travel-notes/${id}/review`, { action, reason });
+      showToast("操作成功");
+      load();
+    } catch (e) {
+      showToast("操作失败");
+    }
+  };
+
+  const toggleFeatured = async (id, featured) => {
+    try {
+      await api.post(`/admin/travel-notes/${id}/feature`, { featured });
+      showToast(featured ? "已设为精选" : "已取消精选");
+      load();
+    } catch (e) {
+      showToast("操作失败");
+    }
   };
 
   const offline = async (type, id, date) => {
@@ -93,6 +128,18 @@ export default function Admin() {
             onClick={() => setTab("reputation")}
           >
             🏆 口碑排行
+          </li>
+          <li
+            className={tab === "community" ? "active" : ""}
+            onClick={() => setTab("community")}
+          >
+            📝 社区数据
+          </li>
+          <li
+            className={tab === "tn-review" ? "active" : ""}
+            onClick={() => setTab("tn-review")}
+          >
+            ✅ 游记审核
           </li>
         </ul>
         <div
@@ -490,6 +537,355 @@ export default function Admin() {
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === "community" && tnStats && (
+          <div>
+            <h2>📝 社区数据统计</h2>
+            <div className="stat-grid">
+              <div className="stat-card">
+                <div className="label">游记发布总数</div>
+                <div className="value">{tnStats.overview.total_notes}</div>
+                <div className="sub">含所有审核状态</div>
+              </div>
+              <div className="stat-card">
+                <div className="label">已发布游记</div>
+                <div className="value" style={{ color: "var(--success)" }}>
+                  {tnStats.overview.approved_notes}
+                </div>
+                <div className="sub">
+                  审核通过率 {tnStats.overview.approval_rate}%
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="label">待审核游记</div>
+                <div className="value" style={{ color: "var(--warning)" }}>
+                  {tnStats.overview.pending_notes}
+                </div>
+                <div className="sub">请及时处理</div>
+              </div>
+              <div className="stat-card">
+                <div className="label">精选游记</div>
+                <div className="value" style={{ color: "var(--accent)" }}>
+                  {tnStats.overview.featured_notes}
+                </div>
+                <div className="sub">
+                  精选转化率 {tnStats.overview.feature_rate}%
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="label">总互动数</div>
+                <div className="value" style={{ color: "var(--primary)" }}>
+                  {tnStats.overview.total_likes +
+                    tnStats.overview.total_comments +
+                    tnStats.overview.total_favorites}
+                </div>
+                <div className="sub">赞+评+藏</div>
+              </div>
+              <div className="stat-card">
+                <div className="label">总点赞</div>
+                <div className="value">{tnStats.overview.total_likes}</div>
+                <div className="sub">❤️</div>
+              </div>
+              <div className="stat-card">
+                <div className="label">总评论</div>
+                <div className="value">{tnStats.overview.total_comments}</div>
+                <div className="sub">💬</div>
+              </div>
+              <div className="stat-card">
+                <div className="label">总浏览</div>
+                <div className="value">{tnStats.overview.total_views}</div>
+                <div className="sub">
+                  👁️ 热度值 {tnStats.overview.heat_score}
+                </div>
+              </div>
+            </div>
+
+            {tnStats.hot_notes && tnStats.hot_notes.length > 0 && (
+              <div style={{ marginBottom: 28 }}>
+                <h3 style={{ marginBottom: 12 }}>🔥 热门游记 TOP10</h3>
+                <div className="admin-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>排名</th>
+                        <th>游记标题</th>
+                        <th>作者</th>
+                        <th>浏览</th>
+                        <th>点赞</th>
+                        <th>评论</th>
+                        <th>收藏</th>
+                        <th>热度</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tnStats.hot_notes.map((n, i) => (
+                        <tr key={n.id}>
+                          <td>
+                            <span
+                              className={`rank-no ${i < 3 ? `top${i + 1}` : ""}`}
+                              style={{ display: "inline-flex" }}
+                            >
+                              {i + 1}
+                            </span>
+                          </td>
+                          <td style={{ fontWeight: 500, maxWidth: 260 }}>
+                            {n.title}
+                          </td>
+                          <td>{n.user_name}</td>
+                          <td>{n.view_count}</td>
+                          <td>{n.like_count}</td>
+                          <td>{n.comment_count}</td>
+                          <td>{n.favorite_count}</td>
+                          <td>
+                            <span
+                              style={{
+                                color: "var(--danger)",
+                                fontWeight: 600,
+                              }}
+                            >
+                              {n.heat}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {tnStats.spot_impact && tnStats.spot_impact.length > 0 && (
+              <div>
+                <h3 style={{ marginBottom: 12 }}>📈 游记带动口碑提升点位</h3>
+                <div className="admin-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>点位名称</th>
+                        <th>综合评分</th>
+                        <th>总评价数</th>
+                        <th>关联游记数</th>
+                        <th>游记均分</th>
+                        <th>口碑提升</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tnStats.spot_impact.map((s) => (
+                        <tr key={s.id}>
+                          <td style={{ fontWeight: 500 }}>{s.name}</td>
+                          <td>★ {s.rating}</td>
+                          <td>{s.review_count} 条</td>
+                          <td>{s.note_count} 篇</td>
+                          <td>★ {s.avg_note_rating}</td>
+                          <td>
+                            <span
+                              style={{
+                                color:
+                                  s.rating_lift > 0
+                                    ? "var(--success)"
+                                    : "var(--text-light)",
+                              }}
+                            >
+                              {s.rating_lift > 0 ? "+" : ""}
+                              {s.rating_lift}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "tn-review" && (
+          <div>
+            <h2>✅ 游记审核管理</h2>
+
+            <div className="chip-row" style={{ marginBottom: 16 }}>
+              <div
+                className={`chip ${tnFilter === "pending" ? "active" : ""}`}
+                onClick={() => setTnFilter("pending")}
+              >
+                ⏳ 待审核
+              </div>
+              <div
+                className={`chip ${tnFilter === "approved" ? "active" : ""}`}
+                onClick={() => setTnFilter("approved")}
+              >
+                ✅ 已通过
+              </div>
+              <div
+                className={`chip ${tnFilter === "rejected" ? "active" : ""}`}
+                onClick={() => setTnFilter("rejected")}
+              >
+                ❌ 已拒绝
+              </div>
+              <div
+                className={`chip ${tnFilter === "offline" ? "active" : ""}`}
+                onClick={() => setTnFilter("offline")}
+              >
+                ⬇️ 已下架
+              </div>
+              <div
+                className={`chip ${tnFilter === "all" ? "active" : ""}`}
+                onClick={() => setTnFilter("all")}
+              >
+                📋 全部
+              </div>
+            </div>
+
+            {tnReviews.length === 0 ? (
+              <div className="empty">暂无数据</div>
+            ) : (
+              <div className="admin-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>游记</th>
+                      <th>作者</th>
+                      <th>状态</th>
+                      <th>互动</th>
+                      <th>提交时间</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tnReviews.map((n) => (
+                      <tr key={n.id}>
+                        <td style={{ maxWidth: 280 }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                            }}
+                          >
+                            {n.cover_image && (
+                              <img
+                                src={n.cover_image}
+                                alt=""
+                                style={{
+                                  width: 48,
+                                  height: 48,
+                                  borderRadius: 6,
+                                  objectFit: "cover",
+                                }}
+                              />
+                            )}
+                            <div>
+                              <div style={{ fontWeight: 500, fontSize: 13 }}>
+                                {n.title}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 11,
+                                  color: "var(--text-light)",
+                                }}
+                              >
+                                {n.content.slice(0, 40)}...
+                              </div>
+                              {n.is_featured && (
+                                <span
+                                  className="tag orange"
+                                  style={{ marginTop: 4 }}
+                                >
+                                  ✨ 精选
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td>{n.user_name}</td>
+                        <td>
+                          <span className={`tn-status-tag ${n.status}`}>
+                            {n.status === "pending"
+                              ? "待审核"
+                              : n.status === "approved"
+                                ? "已通过"
+                                : n.status === "rejected"
+                                  ? "已拒绝"
+                                  : "已下架"}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: 12 }}>
+                          👁️ {n.view_count} · ❤️ {n.like_count} · 💬{" "}
+                          {n.comment_count}
+                        </td>
+                        <td
+                          style={{ fontSize: 12, color: "var(--text-light)" }}
+                        >
+                          {new Date(n.submitted_at).toLocaleString("zh-CN")}
+                        </td>
+                        <td>
+                          <div className="btn-row">
+                            {n.status === "pending" && (
+                              <>
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => reviewNote(n.id, "approve")}
+                                >
+                                  通过
+                                </button>
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => reviewNote(n.id, "reject")}
+                                >
+                                  拒绝
+                                </button>
+                              </>
+                            )}
+                            {n.status === "approved" && (
+                              <>
+                                <button
+                                  className="btn btn-outline btn-sm"
+                                  onClick={() => reviewNote(n.id, "offline")}
+                                >
+                                  下架
+                                </button>
+                                {n.is_featured ? (
+                                  <button
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => toggleFeatured(n.id, false)}
+                                  >
+                                    取消精选
+                                  </button>
+                                ) : (
+                                  <button
+                                    className="btn btn-sm"
+                                    style={{
+                                      background:
+                                        "linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)",
+                                      color: "white",
+                                    }}
+                                    onClick={() => toggleFeatured(n.id, true)}
+                                  >
+                                    设为精选
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {(n.status === "rejected" ||
+                              n.status === "offline") && (
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => reviewNote(n.id, "approve")}
+                              >
+                                恢复
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>

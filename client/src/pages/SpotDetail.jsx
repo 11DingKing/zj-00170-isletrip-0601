@@ -11,6 +11,7 @@ export default function SpotDetail() {
   const [selDate, setSelDate] = useState("");
   const [qty, setQty] = useState(2);
   const [ordering, setOrdering] = useState(false);
+  const [travelNotes, setTravelNotes] = useState([]);
 
   useEffect(() => {
     api
@@ -20,6 +21,10 @@ export default function SpotDetail() {
         if (r.data.inventories.length) setSelDate(r.data.inventories[0].date);
       })
       .catch(() => {});
+    api
+      .get(`/spots/${id}/travel-notes`)
+      .then((r) => setTravelNotes(r.data))
+      .catch(() => setTravelNotes([]));
   }, [id]);
 
   if (!data)
@@ -244,6 +249,82 @@ export default function SpotDetail() {
                 )}
                 <div className="date">
                   {new Date(r.created_at).toLocaleDateString("zh-CN")}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {travelNotes.length > 0 && (
+          <div className="detail-info-block">
+            <h3>📝 游记提及 ({travelNotes.length})</h3>
+            <p
+              style={{
+                fontSize: 12,
+                color: "var(--text-light)",
+                marginBottom: 10,
+              }}
+            >
+              以下游记的评分已计入该点位口碑
+            </p>
+            {travelNotes.map((n) => (
+              <div
+                key={n.id}
+                style={{
+                  padding: "10px 0",
+                  borderBottom: "1px solid var(--border)",
+                  cursor: "pointer",
+                }}
+                onClick={() => navigate(`/travel-note/${n.id}`)}
+              >
+                <div style={{ display: "flex", gap: 10 }}>
+                  <img
+                    src={n.cover_image}
+                    alt=""
+                    style={{
+                      width: 60,
+                      height: 60,
+                      borderRadius: 6,
+                      objectFit: "cover",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 500,
+                        fontSize: 13,
+                        marginBottom: 4,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {n.title}
+                      </span>
+                    </div>
+                    {n.spot_rating && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: "var(--accent)",
+                          marginBottom: 4,
+                        }}
+                      >
+                        ★ {n.spot_rating} · "{n.spot_comment || "游客推荐"}"
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: "var(--text-light)" }}>
+                      by {n.user_name} · 👁️ {n.view_count} · ❤️ {n.like_count}
+                    </div>
+                  </div>
                 </div>
               </div>
             ))}

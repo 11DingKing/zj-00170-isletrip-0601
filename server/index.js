@@ -910,6 +910,906 @@ app.post("/api/admin/inventory/online", (req, res) => {
   res.json({ ok: true });
 });
 
+function recomputeSpotReputation(spotId) {
+  const reviewStats = db
+    .prepare(
+      `SELECT COUNT(*) as cnt, COALESCE(AVG(rating), 0) as avg_rating
+       FROM reviews WHERE item_type = 'spot' AND item_id = ?`,
+    )
+    .get(spotId);
+
+  const noteStats = db
+    .prepare(
+      `SELECT COUNT(*) as cnt, COALESCE(AVG(tns.spot_rating), 0) as avg_rating
+       FROM travel_note_spots tns
+       JOIN travel_notes tn ON tn.id = tns.travel_note_id
+       WHERE tns.spot_id = ? AND tn.status = 'approved' AND tns.spot_rating IS NOT NULL`,
+    )
+    .get(spotId);
+
+  const totalCount = reviewStats.cnt + noteStats.cnt;
+  let weightedRating = 0;
+  if (totalCount > 0) {
+    weightedRating =
+      (reviewStats.cnt * reviewStats.avg_rating +
+        noteStats.cnt * noteStats.avg_rating) /
+      totalCount;
+  }
+
+  db.prepare("UPDATE spots SET rating = ?, review_count = ? WHERE id = ?").run(
+    Math.round(weightedRating * 10) / 10,
+    totalCount,
+    spotId,
+  );
+}
+
+app.get("/api/travel-notes", (req, res) => {
+  try {
+    const {
+      status = "approved",
+      featured,
+      sort = "hot",
+      spot_id,
+      user_id,
+      page = 1,
+      page_size = 20,
+    } = req.query;
+
+    let sql = `
+      SELECT tn.*, u.name as user_name, u.avatar as user_avatar
+      FROM travel_notes tn
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (status && status !== "all") {
+      sql += " AND tn.status = ?";
+      params.push(status);
+    }
+    if (featured === "1" || featured === "true") {
+      sql += " AND tn.is_featured = 1";
+    }
+    if (spot_id) {
+      sql +=
+        " AND tn.id IN (SELECT travel_note_id FROM travel_note_spots WHERE spot_id = ?)";
+      params.push(spot_id);
+    }
+    if (user_id) {
+      sql += " AND tn.user_id = ?";
+      params.push(user_id);
+    }
+
+    if (sort === "hot") {
+      sql +=
+        " ORDER BY (tn.like_count * 3 + tn.comment_count * 2 + tn.view_count + tn.favorite_count * 2) DESC, tn.submitted_at DESC";
+    } else if (sort === "newest") {
+      sql += " ORDER BY tn.submitted_at DESC";
+    } else if (sort === "featured") {
+      sql +=
+        " ORDER BY tn.is_featured DESC, tn.featured_at DESC, tn.submitted_at DESC";
+    } else {
+      sql += " ORDER BY tn.submitted_at DESC";
+    }
+
+    const p = parseInt(page) || 1;
+    const ps = parseInt(page_size) || 20;
+    sql += " LIMIT ? OFFSET ?";
+    params.push(ps, (p - 1) * ps);
+
+    const notes = db.prepare(sql).all(...params);
+
+    const enriched = notes.map((n) => ({
+      id: n.id,
+      user_id: n.user_id,
+      user_name: n.user_name,
+      user_avatar: n.user_avatar,
+      title: n.title,
+      content: n.content ? n.content.slice(0, 120) : "",
+      cover_image: n.cover_image,
+      rating: typeof n.rating === "number" ? n.rating : 0,
+      status: n.status,
+      is_featured: !!n.is_featured,
+      view_count: n.view_count || 0,
+      like_count: n.like_count || 0,
+      comment_count: n.comment_count || 0,
+      favorite_count: n.favorite_count || 0,
+      submitted_at: n.submitted_at,
+      featured_at: n.featured_at,
+    }));
+
+    res.json(enriched);
+  } catch (e) {
+    console.error("[travel-notes/list] error:", e);
+    res.status(500).json({ error: "查询失败" });
+  }
+});
+
+app.get("/api/travel-notes/featured", (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit) || 6;
+    const notes = db
+      .prepare(
+        `
+      SELECT tn.*, u.name as user_name, u.avatar as user_avatar
+      FROM travel_notes tn
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tn.status = 'approved' AND tn.is_featured = 1
+      ORDER BY tn.featured_at DESC, tn.submitted_at DESC
+      LIMIT ?
+    `,
+      )
+      .all(limit);
+
+    res.json(
+      notes.map((n) => ({
+        id: n.id,
+        title: n.title,
+        cover_image: n.cover_image,
+        user_name: n.user_name,
+        user_avatar: n.user_avatar,
+        like_count: n.like_count || 0,
+        view_count: n.view_count || 0,
+      })),
+    );
+  } catch (e) {
+    console.error("[travel-notes/featured] error:", e);
+    res.json([]);
+  }
+});
+
+app.get("/api/travel-notes/:id", (req, res) => {
+  try {
+    const note = db
+      .prepare(
+        `
+      SELECT tn.*, u.name as user_name, u.avatar as user_avatar
+      FROM travel_notes tn
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tn.id = ?
+    `,
+      )
+      .get(req.params.id);
+
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    db.prepare(
+      "UPDATE travel_notes SET view_count = view_count + 1 WHERE id = ?",
+    ).run(note.id);
+
+    const spots = db
+      .prepare(
+        `
+      SELECT tns.*, s.name as spot_name, s.cover_image as spot_image, s.type as spot_type
+      FROM travel_note_spots tns
+      LEFT JOIN spots s ON tns.spot_id = s.id
+      WHERE tns.travel_note_id = ?
+      ORDER BY tns.sort_order ASC
+    `,
+      )
+      .all(note.id);
+
+    const images = db
+      .prepare(
+        "SELECT image_url, sort_order FROM travel_note_images WHERE travel_note_id = ? ORDER BY sort_order ASC",
+      )
+      .all(note.id);
+
+    const liked = db
+      .prepare(
+        "SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?",
+      )
+      .get(note.id, DEMO_USER_ID);
+
+    const favorited = db
+      .prepare(
+        "SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?",
+      )
+      .get(note.id, DEMO_USER_ID);
+
+    const rawComments = db
+      .prepare(
+        `
+      SELECT c.*, u.name as user_name, u.avatar as user_avatar
+      FROM travel_note_comments c
+      LEFT JOIN users u ON c.user_id = u.id
+      WHERE c.travel_note_id = ? AND c.status = 'active'
+      ORDER BY c.created_at ASC
+    `,
+      )
+      .all(note.id);
+
+    const commentMap = {};
+    rawComments.forEach((c) => {
+      commentMap[c.id] = {
+        id: c.id,
+        user_id: c.user_id,
+        user_name: c.user_name,
+        user_avatar: c.user_avatar,
+        parent_id: c.parent_id,
+        content: c.content,
+        created_at: c.created_at,
+        replies: [],
+      };
+    });
+
+    const comments = [];
+    Object.values(commentMap).forEach((c) => {
+      if (c.parent_id && commentMap[c.parent_id]) {
+        commentMap[c.parent_id].replies.push(c);
+      } else {
+        comments.push(c);
+      }
+    });
+    comments.sort((a, b) => b.created_at - a.created_at);
+
+    res.json({
+      id: note.id,
+      user_id: note.user_id,
+      user_name: note.user_name,
+      user_avatar: note.user_avatar,
+      title: note.title,
+      content: note.content,
+      cover_image: note.cover_image,
+      rating: typeof note.rating === "number" ? note.rating : 0,
+      status: note.status,
+      is_featured: !!note.is_featured,
+      view_count: (note.view_count || 0) + 1,
+      like_count: note.like_count || 0,
+      comment_count: note.comment_count || 0,
+      favorite_count: note.favorite_count || 0,
+      submitted_at: note.submitted_at,
+      reviewed_at: note.reviewed_at,
+      reviewed_by: note.reviewed_by,
+      review_reason: note.review_reason,
+      featured_at: note.featured_at,
+      spots,
+      images: images.map((i) => i.image_url),
+      liked: !!liked,
+      favorited: !!favorited,
+      comments,
+    });
+  } catch (e) {
+    console.error("[travel-notes/detail] error:", e);
+    res.status(500).json({ error: "查询失败" });
+  }
+});
+
+app.post("/api/travel-notes", (req, res) => {
+  try {
+    const {
+      title,
+      content,
+      cover_image,
+      spots = [],
+      images = [],
+      rating,
+    } = req.body;
+    if (!title || !content) {
+      return res.status(400).json({ error: "标题和内容不能为空" });
+    }
+
+    const spotIds = spots.map((s) => s.spot_id).filter(Boolean);
+    if (spotIds.length > 0) {
+      const validSpots = db
+        .prepare(
+          `SELECT id FROM spots WHERE id IN (${spotIds.map(() => "?").join(",")}) AND status = 'active'`,
+        )
+        .all(...spotIds);
+      if (validSpots.length !== new Set(spotIds).size) {
+        return res.status(400).json({ error: "包含无效的点位" });
+      }
+    }
+
+    const avgSpotRating =
+      spots.filter((s) => s.spot_rating).length > 0
+        ? spots
+            .filter((s) => s.spot_rating)
+            .reduce((a, b) => a + (b.spot_rating || 0), 0) /
+          spots.filter((s) => s.spot_rating).length
+        : rating || 0;
+
+    const noteId = uuidv4();
+    const now = Date.now();
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `
+        INSERT INTO travel_notes (id, user_id, title, content, cover_image, rating, status, is_featured, view_count, like_count, comment_count, favorite_count, submitted_at, reviewed_at, reviewed_by, review_reason, featured_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, 0, 0, 0, ?, NULL, NULL, NULL, NULL)
+      `,
+      ).run(
+        noteId,
+        DEMO_USER_ID,
+        title,
+        content,
+        cover_image || null,
+        Math.round(avgSpotRating * 10) / 10,
+        now,
+      );
+
+      const insertSpot = db.prepare(
+        "INSERT INTO travel_note_spots (id, travel_note_id, spot_id, spot_rating, spot_comment, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      spots.forEach((s, idx) => {
+        if (s.spot_id) {
+          insertSpot.run(
+            uuidv4(),
+            noteId,
+            s.spot_id,
+            s.spot_rating || null,
+            s.spot_comment || "",
+            idx,
+          );
+        }
+      });
+
+      const insertImg = db.prepare(
+        "INSERT INTO travel_note_images (id, travel_note_id, image_url, sort_order) VALUES (?, ?, ?, ?)",
+      );
+      (images || []).forEach((img, idx) => {
+        if (img) insertImg.run(uuidv4(), noteId, img, idx);
+      });
+    });
+
+    tx();
+    res.json({ ok: true, id: noteId });
+  } catch (e) {
+    console.error("[travel-notes/create] error:", e);
+    res.status(500).json({ error: "发布失败" });
+  }
+});
+
+app.delete("/api/travel-notes/:id", (req, res) => {
+  try {
+    const note = db
+      .prepare("SELECT * FROM travel_notes WHERE id = ?")
+      .get(req.params.id);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+    if (note.user_id !== DEMO_USER_ID) {
+      return res.status(403).json({ error: "无权限删除" });
+    }
+
+    const affectedSpots = db
+      .prepare(
+        "SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?",
+      )
+      .all(note.id);
+
+    db.prepare("DELETE FROM travel_notes WHERE id = ?").run(note.id);
+
+    affectedSpots.forEach((s) => recomputeSpotReputation(s.spot_id));
+
+    res.json({ ok: true });
+  } catch (e) {
+    console.error("[travel-notes/delete] error:", e);
+    res.status(500).json({ error: "删除失败" });
+  }
+});
+
+app.post("/api/travel-notes/:id/like", (req, res) => {
+  try {
+    const noteId = req.params.id;
+    const note = db
+      .prepare(
+        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
+      )
+      .get(noteId);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    const existing = db
+      .prepare(
+        "SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?",
+      )
+      .get(noteId, DEMO_USER_ID);
+
+    if (existing) {
+      db.prepare("DELETE FROM travel_note_likes WHERE id = ?").run(existing.id);
+      db.prepare(
+        "UPDATE travel_notes SET like_count = MAX(0, like_count - 1) WHERE id = ?",
+      ).run(noteId);
+      return res.json({ ok: true, liked: false });
+    }
+
+    db.prepare(
+      "INSERT INTO travel_note_likes (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+    ).run(uuidv4(), noteId, DEMO_USER_ID, Date.now());
+    db.prepare(
+      "UPDATE travel_notes SET like_count = like_count + 1 WHERE id = ?",
+    ).run(noteId);
+    res.json({ ok: true, liked: true });
+  } catch (e) {
+    console.error("[travel-notes/like] error:", e);
+    res.status(500).json({ error: "操作失败" });
+  }
+});
+
+app.post("/api/travel-notes/:id/favorite", (req, res) => {
+  try {
+    const noteId = req.params.id;
+    const note = db
+      .prepare(
+        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
+      )
+      .get(noteId);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    const existing = db
+      .prepare(
+        "SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?",
+      )
+      .get(noteId, DEMO_USER_ID);
+
+    if (existing) {
+      db.prepare("DELETE FROM travel_note_favorites WHERE id = ?").run(
+        existing.id,
+      );
+      db.prepare(
+        "UPDATE travel_notes SET favorite_count = MAX(0, favorite_count - 1) WHERE id = ?",
+      ).run(noteId);
+      return res.json({ ok: true, favorited: false });
+    }
+
+    db.prepare(
+      "INSERT INTO travel_note_favorites (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+    ).run(uuidv4(), noteId, DEMO_USER_ID, Date.now());
+    db.prepare(
+      "UPDATE travel_notes SET favorite_count = favorite_count + 1 WHERE id = ?",
+    ).run(noteId);
+    res.json({ ok: true, favorited: true });
+  } catch (e) {
+    console.error("[travel-notes/favorite] error:", e);
+    res.status(500).json({ error: "操作失败" });
+  }
+});
+
+app.post("/api/travel-notes/:id/comments", (req, res) => {
+  try {
+    const noteId = req.params.id;
+    const { content, parent_id } = req.body;
+    if (!content || !content.trim()) {
+      return res.status(400).json({ error: "评论内容不能为空" });
+    }
+
+    const note = db
+      .prepare(
+        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
+      )
+      .get(noteId);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    if (parent_id) {
+      const parent = db
+        .prepare(
+          "SELECT id FROM travel_note_comments WHERE id = ? AND travel_note_id = ?",
+        )
+        .get(parent_id, noteId);
+      if (!parent) return res.status(400).json({ error: "回复的评论不存在" });
+    }
+
+    const commentId = uuidv4();
+    const now = Date.now();
+
+    db.prepare(
+      "INSERT INTO travel_note_comments (id, travel_note_id, user_id, parent_id, content, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)",
+    ).run(
+      commentId,
+      noteId,
+      DEMO_USER_ID,
+      parent_id || null,
+      content.trim(),
+      now,
+    );
+    db.prepare(
+      "UPDATE travel_notes SET comment_count = comment_count + 1 WHERE id = ?",
+    ).run(noteId);
+
+    const comment = db
+      .prepare(
+        `
+      SELECT c.*, u.name as user_name, u.avatar as user_avatar
+      FROM travel_note_comments c
+      LEFT JOIN users u ON c.user_id = u.id
+      WHERE c.id = ?
+    `,
+      )
+      .get(commentId);
+
+    res.json({
+      ok: true,
+      comment: {
+        id: comment.id,
+        user_id: comment.user_id,
+        user_name: comment.user_name,
+        user_avatar: comment.user_avatar,
+        parent_id: comment.parent_id,
+        content: comment.content,
+        created_at: comment.created_at,
+        replies: [],
+      },
+    });
+  } catch (e) {
+    console.error("[travel-notes/comments] error:", e);
+    res.status(500).json({ error: "评论失败" });
+  }
+});
+
+app.get("/api/spots/:id/travel-notes", (req, res) => {
+  try {
+    const spotId = req.params.id;
+    const notes = db
+      .prepare(
+        `
+      SELECT tn.*, u.name as user_name, u.avatar as user_avatar,
+             tns.spot_rating, tns.spot_comment
+      FROM travel_note_spots tns
+      JOIN travel_notes tn ON tn.id = tns.travel_note_id
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tns.spot_id = ? AND tn.status = 'approved'
+      ORDER BY tn.submitted_at DESC
+      LIMIT 20
+    `,
+      )
+      .all(spotId);
+
+    res.json(
+      notes.map((n) => ({
+        id: n.id,
+        user_name: n.user_name,
+        user_avatar: n.user_avatar,
+        title: n.title,
+        content: n.content ? n.content.slice(0, 80) : "",
+        cover_image: n.cover_image,
+        spot_rating: n.spot_rating,
+        spot_comment: n.spot_comment,
+        like_count: n.like_count || 0,
+        view_count: n.view_count || 0,
+        submitted_at: n.submitted_at,
+      })),
+    );
+  } catch (e) {
+    console.error("[spots/travel-notes] error:", e);
+    res.json([]);
+  }
+});
+
+app.get("/api/user/travel-notes", (req, res) => {
+  try {
+    const notes = db
+      .prepare(
+        `
+      SELECT tn.*, u.name as user_name
+      FROM travel_notes tn
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tn.user_id = ?
+      ORDER BY tn.submitted_at DESC
+    `,
+      )
+      .all(DEMO_USER_ID);
+
+    res.json(
+      notes.map((n) => ({
+        id: n.id,
+        title: n.title,
+        content: n.content,
+        cover_image: n.cover_image,
+        status: n.status,
+        is_featured: !!n.is_featured,
+        featured_at: n.featured_at,
+        view_count: n.view_count || 0,
+        like_count: n.like_count || 0,
+        comment_count: n.comment_count || 0,
+        favorite_count: n.favorite_count || 0,
+        submitted_at: n.submitted_at,
+        review_reason: n.review_reason,
+        user_name: n.user_name,
+      })),
+    );
+  } catch (e) {
+    console.error("[user/travel-notes] error:", e);
+    res.json([]);
+  }
+});
+
+app.get("/api/user/travel-note-favorites", (req, res) => {
+  try {
+    const favs = db
+      .prepare(
+        `
+      SELECT tf.id, tf.travel_note_id, tf.created_at,
+             tn.title, tn.content, tn.cover_image, tn.user_id,
+             tn.like_count, tn.view_count, tn.comment_count, tn.status,
+             u.name as user_name, u.avatar as user_avatar
+      FROM travel_note_favorites tf
+      LEFT JOIN travel_notes tn ON tf.travel_note_id = tn.id
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tf.user_id = ? AND tn.status = 'approved'
+      ORDER BY tf.created_at DESC
+    `,
+      )
+      .all(DEMO_USER_ID);
+
+    res.json(
+      favs.map((f) => ({
+        id: f.travel_note_id,
+        title: f.title,
+        content: f.content,
+        cover_image: f.cover_image,
+        user_name: f.user_name,
+        user_avatar: f.user_avatar,
+        like_count: f.like_count || 0,
+        view_count: f.view_count || 0,
+        comment_count: f.comment_count || 0,
+        created_at: f.created_at,
+      })),
+    );
+  } catch (e) {
+    console.error("[user/travel-note-favorites] error:", e);
+    res.json([]);
+  }
+});
+
+app.get("/api/user/travel-note-activity", (req, res) => {
+  try {
+    const myNoteIds = db
+      .prepare("SELECT id, title FROM travel_notes WHERE user_id = ?")
+      .all(DEMO_USER_ID);
+
+    const activities = [];
+
+    myNoteIds.forEach((note) => {
+      const likes = db
+        .prepare(
+          `
+        SELECT l.*, u.name as user_name
+        FROM travel_note_likes l
+        LEFT JOIN users u ON l.user_id = u.id
+        WHERE l.travel_note_id = ?
+        ORDER BY l.created_at DESC
+      `,
+        )
+        .all(note.id);
+      likes.forEach((l) =>
+        activities.push({
+          type: "like",
+          from_user_id: l.user_id,
+          from_user_name: l.user_name || "游客",
+          travel_note_id: note.id,
+          note_title: note.title,
+          created_at: l.created_at,
+        }),
+      );
+
+      const comments = db
+        .prepare(
+          `
+        SELECT c.*, u.name as user_name
+        FROM travel_note_comments c
+        LEFT JOIN users u ON c.user_id = u.id
+        WHERE c.travel_note_id = ?
+        ORDER BY c.created_at DESC
+      `,
+        )
+        .all(note.id);
+      comments.forEach((c) =>
+        activities.push({
+          type: "comment",
+          from_user_id: c.user_id,
+          from_user_name: c.user_name || "游客",
+          travel_note_id: note.id,
+          note_title: note.title,
+          content: c.content,
+          created_at: c.created_at,
+        }),
+      );
+
+      const favs = db
+        .prepare(
+          `
+        SELECT f.*, u.name as user_name
+        FROM travel_note_favorites f
+        LEFT JOIN users u ON f.user_id = u.id
+        WHERE f.travel_note_id = ?
+        ORDER BY f.created_at DESC
+      `,
+        )
+        .all(note.id);
+      favs.forEach((f) =>
+        activities.push({
+          type: "favorite",
+          from_user_id: f.user_id,
+          from_user_name: f.user_name || "游客",
+          travel_note_id: note.id,
+          note_title: note.title,
+          created_at: f.created_at,
+        }),
+      );
+
+      if (note.is_featured && note.featured_at) {
+        activities.push({
+          type: "featured",
+          from_user_id: "system",
+          from_user_name: "运营团队",
+          travel_note_id: note.id,
+          note_title: note.title,
+          created_at: note.featured_at,
+        });
+      }
+    });
+
+    activities.sort((a, b) => b.created_at - a.created_at);
+    res.json(activities.slice(0, 50));
+  } catch (e) {
+    console.error("[user/travel-note-activity] error:", e);
+    res.json([]);
+  }
+});
+
+app.post("/api/admin/travel-notes/:id/review", (req, res) => {
+  try {
+    const { action, reason = "" } = req.body;
+    const note = db
+      .prepare("SELECT * FROM travel_notes WHERE id = ?")
+      .get(req.params.id);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    const now = Date.now();
+    let newStatus = note.status;
+
+    if (action === "approve") {
+      newStatus = "approved";
+    } else if (action === "reject") {
+      newStatus = "rejected";
+    } else if (action === "offline") {
+      newStatus = "offline";
+    } else {
+      return res.status(400).json({ error: "无效操作" });
+    }
+
+    const affectedSpots = db
+      .prepare(
+        "SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?",
+      )
+      .all(note.id);
+
+    db.prepare(
+      "UPDATE travel_notes SET status = ?, reviewed_at = ?, reviewed_by = ?, review_reason = ? WHERE id = ?",
+    ).run(newStatus, now, "运营管理员", reason, note.id);
+
+    affectedSpots.forEach((s) => recomputeSpotReputation(s.spot_id));
+
+    res.json({ ok: true, status: newStatus });
+  } catch (e) {
+    console.error("[admin/travel-notes/review] error:", e);
+    res.status(500).json({ error: "操作失败" });
+  }
+});
+
+app.post("/api/admin/travel-notes/:id/feature", (req, res) => {
+  try {
+    const { featured = true } = req.body;
+    const note = db
+      .prepare("SELECT * FROM travel_notes WHERE id = ?")
+      .get(req.params.id);
+    if (!note) return res.status(404).json({ error: "游记不存在" });
+
+    db.prepare(
+      "UPDATE travel_notes SET is_featured = ?, featured_at = ? WHERE id = ?",
+    ).run(featured ? 1 : 0, featured ? Date.now() : null, note.id);
+
+    res.json({ ok: true, featured: !!featured });
+  } catch (e) {
+    console.error("[admin/travel-notes/feature] error:", e);
+    res.status(500).json({ error: "操作失败" });
+  }
+});
+
+app.get("/api/stats/travel-notes", (req, res) => {
+  try {
+    const totalNotes = db
+      .prepare("SELECT COUNT(*) as c FROM travel_notes")
+      .get().c;
+    const approvedNotes = db
+      .prepare(
+        "SELECT COUNT(*) as c FROM travel_notes WHERE status = 'approved'",
+      )
+      .get().c;
+    const pendingNotes = db
+      .prepare(
+        "SELECT COUNT(*) as c FROM travel_notes WHERE status = 'pending'",
+      )
+      .get().c;
+    const featuredNotes = db
+      .prepare("SELECT COUNT(*) as c FROM travel_notes WHERE is_featured = 1")
+      .get().c;
+    const totalLikes = db
+      .prepare("SELECT COUNT(*) as c FROM travel_note_likes")
+      .get().c;
+    const totalComments = db
+      .prepare("SELECT COUNT(*) as c FROM travel_note_comments")
+      .get().c;
+    const totalFavorites = db
+      .prepare("SELECT COUNT(*) as c FROM travel_note_favorites")
+      .get().c;
+    const totalViews = db
+      .prepare("SELECT COALESCE(SUM(view_count), 0) as s FROM travel_notes")
+      .get().s;
+
+    const approvalRate =
+      totalNotes > 0 ? Math.round((approvedNotes / totalNotes) * 100) : 0;
+    const featureRate =
+      approvedNotes > 0 ? Math.round((featuredNotes / approvedNotes) * 100) : 0;
+    const heatScore =
+      totalLikes * 3 + totalComments * 2 + totalFavorites * 2 + totalViews;
+
+    const spotImpact = db
+      .prepare(
+        `
+      SELECT s.id, s.name, s.rating, s.review_count,
+        COUNT(DISTINCT tns.travel_note_id) as note_count,
+        COALESCE(AVG(tns.spot_rating), 0) as avg_note_rating,
+        (s.rating * s.review_count -
+          (SELECT COALESCE(AVG(rating), 0) FROM reviews WHERE item_type = 'spot' AND item_id = s.id) *
+          (SELECT COUNT(*) FROM reviews WHERE item_type = 'spot' AND item_id = s.id)
+        ) as rating_lift
+      FROM spots s
+      LEFT JOIN travel_note_spots tns ON tns.spot_id = s.id
+      LEFT JOIN travel_notes tn ON tn.id = tns.travel_note_id AND tn.status = 'approved'
+      WHERE s.status = 'active'
+      GROUP BY s.id
+      HAVING note_count > 0
+      ORDER BY (rating_lift / s.review_count) DESC, note_count DESC
+      LIMIT 10
+    `,
+      )
+      .all();
+
+    const hotNotes = db
+      .prepare(
+        `
+      SELECT tn.id, tn.title, tn.like_count, tn.comment_count, tn.view_count, tn.favorite_count,
+             u.name as user_name,
+             (tn.like_count * 3 + tn.comment_count * 2 + tn.view_count + tn.favorite_count * 2) as heat
+      FROM travel_notes tn
+      LEFT JOIN users u ON tn.user_id = u.id
+      WHERE tn.status = 'approved'
+      ORDER BY heat DESC
+      LIMIT 10
+    `,
+      )
+      .all();
+
+    res.json({
+      overview: {
+        total_notes: totalNotes,
+        approved_notes: approvedNotes,
+        pending_notes: pendingNotes,
+        featured_notes: featuredNotes,
+        total_likes: totalLikes,
+        total_comments: totalComments,
+        total_favorites: totalFavorites,
+        total_views: totalViews,
+        approval_rate: approvalRate,
+        feature_rate: featureRate,
+        heat_score: heatScore,
+      },
+      spot_impact: spotImpact.map((s) => ({
+        id: s.id,
+        name: s.name,
+        rating: s.rating,
+        review_count: s.review_count,
+        note_count: s.note_count,
+        avg_note_rating: Math.round(s.avg_note_rating * 10) / 10,
+        rating_lift: Math.round((s.rating_lift || 0) * 10) / 10,
+      })),
+      hot_notes: hotNotes,
+    });
+  } catch (e) {
+    console.error("[stats/travel-notes] error:", e);
+    res.status(500).json({ error: "统计失败" });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`🏝️  大陈岛一码通服务启动: http://localhost:${PORT}`);
 });

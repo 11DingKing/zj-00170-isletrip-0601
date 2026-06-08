@@ -180,6 +180,80 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (order_id) REFERENCES orders(id)
   );
+
+  CREATE TABLE travel_notes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    cover_image TEXT,
+    rating REAL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    is_featured INTEGER NOT NULL DEFAULT 0,
+    view_count INTEGER NOT NULL DEFAULT 0,
+    like_count INTEGER NOT NULL DEFAULT 0,
+    comment_count INTEGER NOT NULL DEFAULT 0,
+    favorite_count INTEGER NOT NULL DEFAULT 0,
+    submitted_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    reviewed_by TEXT,
+    review_reason TEXT,
+    featured_at INTEGER,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE travel_note_spots (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    spot_id TEXT NOT NULL,
+    spot_rating INTEGER,
+    spot_comment TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (spot_id) REFERENCES spots(id),
+    UNIQUE(travel_note_id, spot_id)
+  );
+
+  CREATE TABLE travel_note_images (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE travel_note_likes (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE(travel_note_id, user_id)
+  );
+
+  CREATE TABLE travel_note_comments (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    parent_id TEXT,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (parent_id) REFERENCES travel_note_comments(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE travel_note_favorites (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE(travel_note_id, user_id)
+  );
 `);
 
 console.log("数据库表创建成功！");

@@ -20,6 +20,10 @@ import ActivityDetail from "./pages/ActivityDetail.jsx";
 import Bus from "./pages/Bus.jsx";
 import ReviewPage from "./pages/ReviewPage.jsx";
 import Admin from "./pages/Admin.jsx";
+import Community from "./pages/Community.jsx";
+import TravelNoteDetail from "./pages/TravelNoteDetail.jsx";
+import PublishTravelNote from "./pages/PublishTravelNote.jsx";
+import Profile from "./pages/Profile.jsx";
 import api from "./api.js";
 
 const AppContext = createContext(null);
@@ -92,16 +96,22 @@ export default function App() {
   const isAdmin = location.pathname.startsWith("/admin");
   const hideNav =
     isAdmin ||
-    ["/spot/", "/homestay/", "/activity/", "/review/", "/bus"].some((p) =>
-      location.pathname.startsWith(p),
-    );
+    [
+      "/spot/",
+      "/homestay/",
+      "/activity/",
+      "/review/",
+      "/bus",
+      "/travel-note/",
+      "/profile",
+    ].some((p) => location.pathname.startsWith(p));
 
   const tabs = [
     { key: "/", icon: "🏝️", label: "首页" },
-    { key: "/code", icon: "📱", label: "游览码" },
+    { key: "/community", icon: "📝", label: "社区" },
+    { key: "/code", icon: "🎫", label: "游览码" },
     { key: "/timeline", icon: "📅", label: "行程" },
-    { key: "/orders", icon: "📋", label: "订单" },
-    { key: "/favorites", icon: "⭐", label: "收藏" },
+    { key: "/profile", icon: "👤", label: "我的" },
   ];
 
   if (isAdmin) {
@@ -141,6 +151,9 @@ export default function App() {
       <div className="app">
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/community" element={<Community />} />
+          <Route path="/travel-note/:id" element={<TravelNoteDetail />} />
+          <Route path="/travel-note/publish" element={<PublishTravelNote />} />
           <Route path="/code" element={<TourCode />} />
           <Route path="/timeline" element={<Timeline />} />
           <Route path="/orders" element={<Orders />} />
@@ -153,6 +166,7 @@ export default function App() {
           <Route path="/activity/:id" element={<ActivityDetail />} />
           <Route path="/bus" element={<Bus />} />
           <Route path="/review/:orderId" element={<ReviewPage />} />
+          <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
         {!hideNav && (

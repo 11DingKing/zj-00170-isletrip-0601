@@ -181,6 +181,80 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (order_id) REFERENCES orders(id)
   );
+
+  CREATE TABLE travel_notes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    cover_image TEXT,
+    rating REAL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    is_featured INTEGER NOT NULL DEFAULT 0,
+    view_count INTEGER NOT NULL DEFAULT 0,
+    like_count INTEGER NOT NULL DEFAULT 0,
+    comment_count INTEGER NOT NULL DEFAULT 0,
+    favorite_count INTEGER NOT NULL DEFAULT 0,
+    submitted_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    reviewed_by TEXT,
+    review_reason TEXT,
+    featured_at INTEGER,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE travel_note_spots (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    spot_id TEXT NOT NULL,
+    spot_rating INTEGER,
+    spot_comment TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (spot_id) REFERENCES spots(id),
+    UNIQUE(travel_note_id, spot_id)
+  );
+
+  CREATE TABLE travel_note_images (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE travel_note_likes (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE(travel_note_id, user_id)
+  );
+
+  CREATE TABLE travel_note_comments (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    parent_id TEXT,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (parent_id) REFERENCES travel_note_comments(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE travel_note_favorites (
+    id TEXT PRIMARY KEY,
+    travel_note_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (travel_note_id) REFERENCES travel_notes(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    UNIQUE(travel_note_id, user_id)
+  );
 `);
 
 console.log("✅ 数据库表创建成功");
@@ -838,6 +912,277 @@ reviews.forEach((r) => {
   );
 });
 console.log("✅ 示例游记/评分数据创建");
+
+const sampleUsers = [
+  {
+    id: "user_sample_002",
+    name: "李小渔",
+    id_card: "331002199508123456",
+    phone: "13900139000",
+    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=xiaoyu",
+  },
+  {
+    id: "user_sample_003",
+    name: "王海峰",
+    id_card: "331002198803217890",
+    phone: "13700137000",
+    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=haifeng",
+  },
+  {
+    id: "user_sample_004",
+    name: "陈雨桐",
+    id_card: "331002199811056789",
+    phone: "13600136000",
+    avatar: "https://api.dicebear.com/7.x/avataaars/svg?seed=yutong",
+  },
+];
+sampleUsers.forEach((u) => {
+  db.prepare(
+    "INSERT INTO users (id, name, id_card, phone, avatar, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(u.id, u.name, u.id_card, u.phone, u.avatar, now - 30 * 86400000);
+});
+console.log("✅ 示例社区用户创建");
+
+const insertTravelNote = db.prepare(`
+  INSERT INTO travel_notes (id, user_id, title, content, cover_image, rating, status, is_featured, view_count, like_count, comment_count, favorite_count, submitted_at, reviewed_at, reviewed_by, review_reason, featured_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+const insertTNoteSpot = db.prepare(`
+  INSERT INTO travel_note_spots (id, travel_note_id, spot_id, spot_rating, spot_comment, sort_order)
+  VALUES (?, ?, ?, ?, ?, ?)
+`);
+const insertTNoteImage = db.prepare(`
+  INSERT INTO travel_note_images (id, travel_note_id, image_url, sort_order)
+  VALUES (?, ?, ?, ?)
+`);
+const insertTNoteLike = db.prepare(`
+  INSERT INTO travel_note_likes (id, travel_note_id, user_id, created_at)
+  VALUES (?, ?, ?, ?)
+`);
+const insertTNoteComment = db.prepare(`
+  INSERT INTO travel_note_comments (id, travel_note_id, user_id, parent_id, content, status, created_at)
+  VALUES (?, ?, ?, ?, ?, 'active', ?)
+`);
+const insertTNoteFav = db.prepare(`
+  INSERT INTO travel_note_favorites (id, travel_note_id, user_id, created_at)
+  VALUES (?, ?, ?, ?)
+`);
+
+const sampleNotes = [
+  {
+    id: "tn_featured_001",
+    user_id: "user_sample_002",
+    title: "大陈岛三日深度游｜逐浪、追光、遇见垦荒精神",
+    content:
+      "端午小长假终于圆了大陈岛的梦！三天两夜的行程满满当当却又恰到好处。第一天登岛后直奔沙滩，金色的沙滩配上湛蓝的海水，日落时分简直美得不像话。第二天走了悬崖栈道，惊险刺激又风光无限，站在观景台上吹着海风，所有烦恼都烟消云散。最让我感动的是垦荒纪念馆，听着老垦荒队员的故事，深深被那一代人的精神打动。强烈推荐大家来大陈岛看看，这是一个既有美景又有故事的地方。",
+    cover_image:
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=panoramic%20view%20of%20Dachen%20island%20sunset%20beach%20golden%20sand%20turquoise%20ocean%20beautiful%20scenery&image_size=square_hd",
+    rating: 4.8,
+    status: "approved",
+    is_featured: 1,
+    view_count: 1286,
+    like_count: 128,
+    comment_count: 32,
+    favorite_count: 56,
+    submittedAgo: 5 * 86400000,
+    reviewedAgo: 4.5 * 86400000,
+    featuredAgo: 4 * 86400000,
+    spots: [
+      {
+        id: "spot_sandbeach",
+        rating: 5,
+        comment: "沙质细腻，海水清澈，日落绝美！",
+        order: 0,
+      },
+      {
+        id: "spot_cliff",
+        rating: 5,
+        comment: "栈道险峻但景色一流，值得挑战。",
+        order: 1,
+      },
+      {
+        id: "spot_memorial",
+        rating: 5,
+        comment: "感人至深，非常有教育意义。",
+        order: 2,
+      },
+    ],
+    images: [
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Dachen%20island%20cliffside%20boardwalk%20ocean%20view%20scenic%20hiking%20trail&image_size=square_hd",
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Chinese%20red%20culture%20memorial%20museum%20exhibition%20hall%20patriotic%20education&image_size=square_hd",
+    ],
+  },
+  {
+    id: "tn_featured_002",
+    user_id: "user_sample_003",
+    title: "灯塔下的浪漫｜和大陈岛的一场温柔邂逅",
+    content:
+      "作为一个摄影爱好者，大陈岛灯塔是我此行最期待的地方。百年历史的白色灯塔矗立在悬崖之上，与碧海蓝天相映成画。我们下午四点多到达，等了将近两小时终于拍到了灯塔日落，那一刻的光影美得让人窒息。岛上的望海轩民宿也非常赞，躺在床上就能看日出。下次还要再来！",
+    cover_image:
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=historic%20white%20lighthouse%20on%20rocky%20cliff%20sunset%20dramatic%20sky%20ocean%20waves%20island&image_size=square_hd",
+    rating: 4.7,
+    status: "approved",
+    is_featured: 1,
+    view_count: 892,
+    like_count: 96,
+    comment_count: 24,
+    favorite_count: 43,
+    submittedAgo: 8 * 86400000,
+    reviewedAgo: 7.5 * 86400000,
+    featuredAgo: 7 * 86400000,
+    spots: [
+      {
+        id: "spot_lighthouse",
+        rating: 5,
+        comment: "摄影爱好者必打卡，日落时分最美。",
+        order: 0,
+      },
+    ],
+    images: [
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=seaside%20homestay%20balcony%20ocean%20view%20sunrise%20peaceful%20island%20morning&image_size=square_hd",
+    ],
+  },
+  {
+    id: "tn_approved_001",
+    user_id: "user_sample_004",
+    title: "当一天渔民｜渔家乐体验超好玩！",
+    content:
+      "跟着当地渔民阿伯出海捕鱼，第一次体验拖网捕鱼，看着渔网里活蹦乱跳的鱼虾，那种成就感无法用语言形容！中午把收获的海鲜拿到码头餐厅加工，新鲜到飞起。阿伯人特别好，还给我们讲了好多岛上的故事。大陈岛真是一个来了就不想走的地方！",
+    cover_image:
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=traditional%20Chinese%20fishing%20boat%20at%20sea%20fishermen%20pulling%20net%20fresh%20seafood%20catch&image_size=square_hd",
+    rating: 4.9,
+    status: "approved",
+    is_featured: 0,
+    view_count: 456,
+    like_count: 52,
+    comment_count: 12,
+    favorite_count: 21,
+    submittedAgo: 3 * 86400000,
+    reviewedAgo: 2.8 * 86400000,
+    featuredAgo: null,
+    spots: [
+      {
+        id: "spot_fishing",
+        rating: 5,
+        comment: "超棒的体验，海鲜新鲜又好吃！",
+        order: 0,
+      },
+    ],
+    images: [],
+  },
+  {
+    id: "tn_pending_001",
+    user_id: "user_sample_002",
+    title: "海岛森林康养初体验",
+    content:
+      "周末和家人一起来大陈岛体验森林康养，黑松林里空气特别好，导师带领做的呼吸操和太极很放松。",
+    cover_image:
+      "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=pine%20forest%20wellness%20retreat%20peaceful%20meditation%20nature%20healing%20island&image_size=square_hd",
+    rating: 4.5,
+    status: "pending",
+    is_featured: 0,
+    view_count: 0,
+    like_count: 0,
+    comment_count: 0,
+    favorite_count: 0,
+    submittedAgo: 1 * 3600000,
+    reviewedAgo: null,
+    featuredAgo: null,
+    spots: [],
+    images: [],
+  },
+];
+
+sampleNotes.forEach((n) => {
+  insertTravelNote.run(
+    n.id,
+    n.user_id,
+    n.title,
+    n.content,
+    n.cover_image,
+    n.rating,
+    n.status,
+    n.is_featured,
+    n.view_count,
+    n.like_count,
+    n.comment_count,
+    n.favorite_count,
+    now - n.submittedAgo,
+    n.reviewedAgo ? now - n.reviewedAgo : null,
+    n.reviewedAgo ? "运营管理员" : null,
+    n.reviewedAgo ? "内容优质，通过审核" : null,
+    n.featuredAgo ? now - n.featuredAgo : null,
+  );
+  n.spots.forEach((s) => {
+    insertTNoteSpot.run(uuidv4(), n.id, s.id, s.rating, s.comment, s.order);
+  });
+  n.images.forEach((img, idx) => {
+    insertTNoteImage.run(uuidv4(), n.id, img, idx);
+  });
+});
+
+const likeRelations = [
+  {
+    note: "tn_featured_001",
+    users: ["user_sample_003", "user_sample_004", userId],
+  },
+  { note: "tn_featured_002", users: ["user_sample_002", "user_sample_004"] },
+  { note: "tn_approved_001", users: ["user_sample_003"] },
+];
+likeRelations.forEach(({ note, users }) => {
+  users.forEach((uid, idx) => {
+    insertTNoteLike.run(uuidv4(), note, uid, now - (idx + 1) * 3600000);
+  });
+});
+
+const commentList = [
+  {
+    note: "tn_featured_001",
+    user: "user_sample_003",
+    content: "写得太好了！看完更想去大陈岛了，请问三天两夜大概花费多少呀？",
+    timeAgo: 3 * 86400000,
+  },
+  {
+    note: "tn_featured_001",
+    user: "user_sample_004",
+    content: "悬崖栈道真的超美！我上次去也拍了好多照片~",
+    timeAgo: 2.5 * 86400000,
+  },
+  {
+    note: "tn_featured_001",
+    user: userId,
+    content: "感谢分享！请问垦荒纪念馆需要提前预约吗？",
+    timeAgo: 1 * 86400000,
+  },
+  {
+    note: "tn_featured_002",
+    user: "user_sample_002",
+    content: "灯塔日落那张照片太绝了！请问用的什么相机呀？",
+    timeAgo: 6 * 86400000,
+  },
+];
+commentList.forEach((c) => {
+  insertTNoteComment.run(
+    uuidv4(),
+    c.note,
+    c.user,
+    null,
+    c.content,
+    now - c.timeAgo,
+  );
+});
+
+const favRelations = [
+  { note: "tn_featured_001", users: [userId, "user_sample_004"] },
+  { note: "tn_featured_002", users: ["user_sample_002"] },
+];
+favRelations.forEach(({ note, users }) => {
+  users.forEach((uid, idx) => {
+    insertTNoteFav.run(uuidv4(), note, uid, now - (idx + 2) * 3600000);
+  });
+});
+
+console.log("✅ 示例游记社区数据创建");
 
 db.close();
 console.log("\n🎉 数据库初始化完成！所有示例数据已植入。");

@@ -12,8 +12,8 @@ export default function Home() {
     { icon: "🎓", label: "研学", path: "/activities", type: "研学" },
     { icon: "🧘", label: "康养", path: "/activities", type: "康养" },
     { icon: "🚌", label: "环岛车", path: "/bus" },
+    { icon: "📝", label: "游记社区", path: "/community" },
     { icon: "⭐", label: "我的收藏", path: "/favorites" },
-    { icon: "📝", label: "游记评分", path: "/orders" },
     { icon: "🖥️", label: "运营后台", path: "/admin" },
   ];
 
@@ -85,6 +85,87 @@ export default function Home() {
         </div>
         <ActivityListPreview />
       </div>
+
+      <div className="section">
+        <div className="section-title">
+          <h2>📝 精选游记</h2>
+          <span className="more" onClick={() => navigate("/community")}>
+            全部 ›
+          </span>
+        </div>
+        <FeaturedNotesPreview />
+      </div>
+    </div>
+  );
+}
+
+function FeaturedNotesPreview() {
+  const navigate = useNavigate();
+  const [notes, setNotes] = React.useState([]);
+
+  React.useEffect(() => {
+    fetch("/api/travel-notes/featured?limit=3")
+      .then((r) => r.json())
+      .then((d) => setNotes(d))
+      .catch(() => {});
+  }, []);
+
+  if (notes.length === 0) return null;
+
+  return (
+    <div className="card-list">
+      {notes.map((n) => (
+        <div
+          key={n.id}
+          className="item-card"
+          onClick={() => navigate(`/travel-note/${n.id}`)}
+        >
+          <div className="cover" style={{ position: "relative" }}>
+            <img src={n.cover_image} alt="" />
+            <span
+              style={{
+                position: "absolute",
+                top: 6,
+                left: 6,
+                padding: "2px 8px",
+                background: "linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)",
+                color: "white",
+                borderRadius: 10,
+                fontSize: 10,
+                fontWeight: 500,
+              }}
+            >
+              ✨ 精选
+            </span>
+          </div>
+          <div className="info">
+            <div>
+              <div className="title-row">
+                <div className="title" style={{ fontSize: 13 }}>
+                  {n.title}
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "var(--text-light)",
+                  marginTop: 2,
+                }}
+              >
+                by {n.user_name}
+              </span>
+            </div>
+            <div className="meta">
+              <span className="rating" style={{ fontSize: 11 }}>
+                👁️ {n.view_count}
+              </span>
+              <span style={{ fontSize: 11, color: "var(--danger)" }}>
+                ❤️ {n.like_count}
+              </span>
+            </div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
