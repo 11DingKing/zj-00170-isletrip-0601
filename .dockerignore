@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+.git
+.gitignore
+*.md
+.env
+.env.local
+*.log
+server/data.db
+server/data.db-shm
+server/data.db-wal
+.husky
+.vscode
+.idea
+.DS_Store
+npm-debug.log*

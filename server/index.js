@@ -1,30 +1,31 @@
-const express = require("express");
-const cors = require("cors");
-const Database = require("better-sqlite3");
-const path = require("path");
-const fs = require("fs");
-const { v4: uuidv4 } = require("uuid");
+const express = require('express');
+const cors = require('cors');
+const Database = require('better-sqlite3');
+const path = require('path');
+const fs = require('fs');
+const { v4: uuidv4 } = require('uuid');
 
 const app = express();
-const PORT = 3001;
+const PORT = parseInt(process.env.PORT) || 3001;
 
 app.use(cors());
 app.use(express.json());
 
-const dbPath = path.join(__dirname, "data.db");
+const dbPath = process.env.DB_PATH || path.join(__dirname, 'data.db');
 if (!fs.existsSync(dbPath)) {
-  console.log("数据库不存在，正在初始化...");
-  require("./init-db.js");
+  console.log('数据库不存在，正在初始化...');
+  process.env.DB_PATH = dbPath;
+  require('./init-db.js');
 }
 
 const db = new Database(dbPath);
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
 
-const DEMO_USER_ID = "user_demo_001";
+const DEMO_USER_ID = 'user_demo_001';
 
 function releaseInventory(itemType, itemId, date, quantity) {
-  if (itemType === "spot") {
+  if (itemType === 'spot') {
     db.prepare(
       `
       UPDATE spot_inventories
@@ -37,7 +38,7 @@ function releaseInventory(itemType, itemId, date, quantity) {
       WHERE spot_id = ? AND date = ?
     `,
     ).run(quantity, quantity, itemId, date);
-  } else if (itemType === "homestay") {
+  } else if (itemType === 'homestay') {
     db.prepare(
       `
       UPDATE homestay_inventories
@@ -50,7 +51,7 @@ function releaseInventory(itemType, itemId, date, quantity) {
       WHERE room_id = ? AND date = ?
     `,
     ).run(quantity, quantity, itemId, date);
-  } else if (itemType === "activity") {
+  } else if (itemType === 'activity') {
     db.prepare(
       `
       UPDATE activity_sessions
@@ -68,7 +69,7 @@ function releaseInventory(itemType, itemId, date, quantity) {
 
 function expireReservedOrders() {
   const now = Date.now();
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = new Date().toISOString().split('T')[0];
   const tx = db.transaction(() => {
     const expiredReserved = db
       .prepare(
@@ -81,15 +82,8 @@ function expireReservedOrders() {
       .all(now);
 
     for (const order of expiredReserved) {
-      db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(
-        order.id,
-      );
-      releaseInventory(
-        order.item_type,
-        order.item_id,
-        order.date,
-        order.quantity,
-      );
+      db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(order.id);
+      releaseInventory(order.item_type, order.item_id, order.date, order.quantity);
     }
 
     const expiredPaid = db
@@ -103,15 +97,8 @@ function expireReservedOrders() {
       .all(todayStr);
 
     for (const order of expiredPaid) {
-      db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(
-        order.id,
-      );
-      releaseInventory(
-        order.item_type,
-        order.item_id,
-        order.date,
-        order.quantity,
-      );
+      db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(order.id);
+      releaseInventory(order.item_type, order.item_id, order.date, order.quantity);
     }
 
     return expiredReserved.length + expiredPaid.length;
@@ -122,30 +109,26 @@ function expireReservedOrders() {
 
 setInterval(expireReservedOrders, 30000);
 
-app.get("/api/health", (req, res) => {
+app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
-app.get("/api/user", (req, res) => {
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(DEMO_USER_ID);
-  const tourCode = db
-    .prepare("SELECT * FROM tour_codes WHERE user_id = ?")
-    .get(DEMO_USER_ID);
+app.get('/api/user', (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(DEMO_USER_ID);
+  const tourCode = db.prepare('SELECT * FROM tour_codes WHERE user_id = ?').get(DEMO_USER_ID);
   res.json({ user, tourCode });
 });
 
-app.get("/api/spots", (req, res) => {
+app.get('/api/spots', (req, res) => {
   const spots = db
-    .prepare("SELECT * FROM spots WHERE status = ? ORDER BY rating DESC")
-    .all("active");
+    .prepare('SELECT * FROM spots WHERE status = ? ORDER BY rating DESC')
+    .all('active');
   res.json(spots);
 });
 
-app.get("/api/spots/:id", (req, res) => {
-  const spot = db
-    .prepare("SELECT * FROM spots WHERE id = ?")
-    .get(req.params.id);
-  if (!spot) return res.status(404).json({ error: "not found" });
+app.get('/api/spots/:id', (req, res) => {
+  const spot = db.prepare('SELECT * FROM spots WHERE id = ?').get(req.params.id);
+  if (!spot) return res.status(404).json({ error: 'not found' });
   const inventories = db
     .prepare(
       `
@@ -166,29 +149,21 @@ app.get("/api/spots/:id", (req, res) => {
   res.json({ spot, inventories, reviews });
 });
 
-app.get("/api/homestays", (req, res) => {
+app.get('/api/homestays', (req, res) => {
   const homestays = db
-    .prepare("SELECT * FROM homestays WHERE status = ? ORDER BY rating DESC")
-    .all("active");
+    .prepare('SELECT * FROM homestays WHERE status = ? ORDER BY rating DESC')
+    .all('active');
   for (const h of homestays) {
-    h.rooms = db
-      .prepare("SELECT * FROM homestay_rooms WHERE homestay_id = ?")
-      .all(h.id);
-    h.lowest_price = h.rooms.length
-      ? Math.min(...h.rooms.map((r) => r.price_per_night))
-      : 0;
+    h.rooms = db.prepare('SELECT * FROM homestay_rooms WHERE homestay_id = ?').all(h.id);
+    h.lowest_price = h.rooms.length ? Math.min(...h.rooms.map((r) => r.price_per_night)) : 0;
   }
   res.json(homestays);
 });
 
-app.get("/api/homestays/:id", (req, res) => {
-  const homestay = db
-    .prepare("SELECT * FROM homestays WHERE id = ?")
-    .get(req.params.id);
-  if (!homestay) return res.status(404).json({ error: "not found" });
-  const rooms = db
-    .prepare("SELECT * FROM homestay_rooms WHERE homestay_id = ?")
-    .all(homestay.id);
+app.get('/api/homestays/:id', (req, res) => {
+  const homestay = db.prepare('SELECT * FROM homestays WHERE id = ?').get(req.params.id);
+  if (!homestay) return res.status(404).json({ error: 'not found' });
+  const rooms = db.prepare('SELECT * FROM homestay_rooms WHERE homestay_id = ?').all(homestay.id);
   for (const r of rooms) {
     r.inventories = db
       .prepare(
@@ -211,24 +186,22 @@ app.get("/api/homestays/:id", (req, res) => {
   res.json({ homestay, rooms, reviews });
 });
 
-app.get("/api/activities", (req, res) => {
+app.get('/api/activities', (req, res) => {
   const { type } = req.query;
-  let sql = "SELECT * FROM activities WHERE status = ?";
-  const params = ["active"];
+  let sql = 'SELECT * FROM activities WHERE status = ?';
+  const params = ['active'];
   if (type) {
-    sql += " AND type = ?";
+    sql += ' AND type = ?';
     params.push(type);
   }
-  sql += " ORDER BY rating DESC";
+  sql += ' ORDER BY rating DESC';
   const activities = db.prepare(sql).all(...params);
   res.json(activities);
 });
 
-app.get("/api/activities/:id", (req, res) => {
-  const activity = db
-    .prepare("SELECT * FROM activities WHERE id = ?")
-    .get(req.params.id);
-  if (!activity) return res.status(404).json({ error: "not found" });
+app.get('/api/activities/:id', (req, res) => {
+  const activity = db.prepare('SELECT * FROM activities WHERE id = ?').get(req.params.id);
+  if (!activity) return res.status(404).json({ error: 'not found' });
   const sessions = db
     .prepare(
       `
@@ -249,14 +222,12 @@ app.get("/api/activities/:id", (req, res) => {
   res.json({ activity, sessions, reviews });
 });
 
-app.get("/api/bus", (req, res) => {
-  const schedules = db
-    .prepare("SELECT * FROM bus_schedules ORDER BY departure_time")
-    .all();
+app.get('/api/bus', (req, res) => {
+  const schedules = db.prepare('SELECT * FROM bus_schedules ORDER BY departure_time').all();
   res.json(schedules);
 });
 
-app.get("/api/orders", (req, res) => {
+app.get('/api/orders', (req, res) => {
   try {
     expireReservedOrders();
     const rawOrders = db
@@ -270,32 +241,28 @@ app.get("/api/orders", (req, res) => {
       .all(DEMO_USER_ID);
     const orders = rawOrders.map((o) => {
       const safeOrder = {
-        id: o.id || "",
-        user_id: o.user_id || "",
-        item_type: o.item_type || "",
-        item_id: o.item_id || "",
-        item_name: o.item_name || "未命名项目",
-        quantity: typeof o.quantity === "number" ? o.quantity : 1,
-        unit_price: typeof o.unit_price === "number" ? o.unit_price : 0,
-        total_price: typeof o.total_price === "number" ? o.total_price : 0,
-        date: o.date || "",
-        time_slot: o.time_slot || "",
-        status: o.status || "",
-        reserved_at:
-          typeof o.reserved_at === "number" ? o.reserved_at : Date.now(),
-        paid_at: typeof o.paid_at === "number" ? o.paid_at : null,
-        expired_at: typeof o.expired_at === "number" ? o.expired_at : null,
+        id: o.id || '',
+        user_id: o.user_id || '',
+        item_type: o.item_type || '',
+        item_id: o.item_id || '',
+        item_name: o.item_name || '未命名项目',
+        quantity: typeof o.quantity === 'number' ? o.quantity : 1,
+        unit_price: typeof o.unit_price === 'number' ? o.unit_price : 0,
+        total_price: typeof o.total_price === 'number' ? o.total_price : 0,
+        date: o.date || '',
+        time_slot: o.time_slot || '',
+        status: o.status || '',
+        reserved_at: typeof o.reserved_at === 'number' ? o.reserved_at : Date.now(),
+        paid_at: typeof o.paid_at === 'number' ? o.paid_at : null,
+        expired_at: typeof o.expired_at === 'number' ? o.expired_at : null,
       };
-      if (safeOrder.status === "verified") {
-        const v = db
-          .prepare("SELECT * FROM verifications WHERE order_id = ?")
-          .get(o.id);
+      if (safeOrder.status === 'verified') {
+        const v = db.prepare('SELECT * FROM verifications WHERE order_id = ?').get(o.id);
         if (v) {
           safeOrder.verification = {
-            id: v.id || "",
-            verified_at:
-              typeof v.verified_at === "number" ? v.verified_at : Date.now(),
-            verifier: v.verifier || "工作人员",
+            id: v.id || '',
+            verified_at: typeof v.verified_at === 'number' ? v.verified_at : Date.now(),
+            verifier: v.verifier || '工作人员',
           };
         }
       }
@@ -303,37 +270,35 @@ app.get("/api/orders", (req, res) => {
     });
     res.json(orders);
   } catch (e) {
-    console.error("[orders] 查询出错:", e);
+    console.error('[orders] 查询出错:', e);
     res.json([]);
   }
 });
 
-app.post("/api/orders", (req, res) => {
+app.post('/api/orders', (req, res) => {
   const { item_type, item_id, quantity = 1, date, time_slot } = req.body;
   if (!item_type || !item_id) {
-    return res.status(400).json({ error: "缺少参数" });
+    return res.status(400).json({ error: '缺少参数' });
   }
 
   expireReservedOrders();
 
   const tx = db.transaction(() => {
-    let itemName = "";
+    let itemName = '';
     let unitPrice = 0;
 
-    if (item_type === "spot") {
+    if (item_type === 'spot') {
       const spot = db
-        .prepare("SELECT name, price, capacity_per_day FROM spots WHERE id = ?")
+        .prepare('SELECT name, price, capacity_per_day FROM spots WHERE id = ?')
         .get(item_id);
-      if (!spot) throw new Error("景点不存在");
+      if (!spot) throw new Error('景点不存在');
       itemName = `${spot.name}（门票）`;
       unitPrice = spot.price;
 
       const inv = db
-        .prepare(
-          "SELECT * FROM spot_inventories WHERE spot_id = ? AND date = ?",
-        )
+        .prepare('SELECT * FROM spot_inventories WHERE spot_id = ? AND date = ?')
         .get(item_id, date);
-      if (!inv) throw new Error("该日期暂无库存");
+      if (!inv) throw new Error('该日期暂无库存');
 
       const dailyStats = db
         .prepare(
@@ -347,17 +312,15 @@ app.post("/api/orders", (req, res) => {
         .get(item_id, date);
       const dailyUsed = dailyStats.used + quantity;
       if (dailyUsed > spot.capacity_per_day) {
-        throw new Error(
-          `该景点当日客流承载已达上限（${spot.capacity_per_day}人）`,
-        );
+        throw new Error(`该景点当日客流承载已达上限（${spot.capacity_per_day}人）`);
       }
 
       if (
-        inv.status === "full" ||
-        inv.status === "offline" ||
+        inv.status === 'full' ||
+        inv.status === 'offline' ||
         inv.booked_quota + quantity > inv.total_quota
       ) {
-        throw new Error("该日期名额已满");
+        throw new Error('该日期名额已满');
       }
       db.prepare(
         `
@@ -371,7 +334,7 @@ app.post("/api/orders", (req, res) => {
         WHERE id = ?
       `,
       ).run(quantity, quantity, inv.id);
-    } else if (item_type === "homestay") {
+    } else if (item_type === 'homestay') {
       const room = db
         .prepare(
           `
@@ -381,16 +344,14 @@ app.post("/api/orders", (req, res) => {
       `,
         )
         .get(item_id);
-      if (!room) throw new Error("房型不存在");
+      if (!room) throw new Error('房型不存在');
       itemName = `${room.h_name} - ${room.room_type}`;
       unitPrice = room.price_per_night;
 
       const inv = db
-        .prepare(
-          "SELECT * FROM homestay_inventories WHERE room_id = ? AND date = ?",
-        )
+        .prepare('SELECT * FROM homestay_inventories WHERE room_id = ? AND date = ?')
         .get(item_id, date);
-      if (!inv) throw new Error("该日期暂无房");
+      if (!inv) throw new Error('该日期暂无房');
 
       const hsDailyStats = db
         .prepare(
@@ -403,8 +364,7 @@ app.post("/api/orders", (req, res) => {
       `,
         )
         .get(room.homestay_id, date);
-      const newCapacityUsed =
-        hsDailyStats.used_capacity + quantity * room.capacity;
+      const newCapacityUsed = hsDailyStats.used_capacity + quantity * room.capacity;
 
       const hsTotalCapacity = db
         .prepare(
@@ -415,15 +375,15 @@ app.post("/api/orders", (req, res) => {
         )
         .get(room.homestay_id).total;
       if (newCapacityUsed > hsTotalCapacity) {
-        throw new Error("该民宿当日客流承载已达上限");
+        throw new Error('该民宿当日客流承载已达上限');
       }
 
       if (
-        inv.status === "full" ||
-        inv.status === "offline" ||
+        inv.status === 'full' ||
+        inv.status === 'offline' ||
         inv.booked_rooms + quantity > inv.total_rooms
       ) {
-        throw new Error("该日期房型已满");
+        throw new Error('该日期房型已满');
       }
       db.prepare(
         `
@@ -437,7 +397,7 @@ app.post("/api/orders", (req, res) => {
         WHERE id = ?
       `,
       ).run(quantity, quantity, inv.id);
-    } else if (item_type === "activity") {
+    } else if (item_type === 'activity') {
       const session = db
         .prepare(
           `
@@ -447,7 +407,7 @@ app.post("/api/orders", (req, res) => {
       `,
         )
         .get(item_id);
-      if (!session) throw new Error("场次不存在");
+      if (!session) throw new Error('场次不存在');
       itemName = session.a_name;
       unitPrice = session.price;
 
@@ -466,14 +426,14 @@ app.post("/api/orders", (req, res) => {
       const actDailyCapacity = session.capacity_per_session * 2;
 
       if (
-        session.status === "full" ||
-        session.status === "offline" ||
+        session.status === 'full' ||
+        session.status === 'offline' ||
         session.booked_quota + quantity > session.total_quota
       ) {
-        throw new Error("该场次名额已满");
+        throw new Error('该场次名额已满');
       }
       if (actDailyUsed > actDailyCapacity) {
-        throw new Error("该活动当日客流承载已达上限");
+        throw new Error('该活动当日客流承载已达上限');
       }
       db.prepare(
         `
@@ -491,12 +451,10 @@ app.post("/api/orders", (req, res) => {
       if (!date) date = session.date;
       if (!time_slot) time_slot = `${session.start_time}-${session.end_time}`;
     } else {
-      throw new Error("未知的项目类型");
+      throw new Error('未知的项目类型');
     }
 
-    const tourCode = db
-      .prepare("SELECT id FROM tour_codes WHERE user_id = ?")
-      .get(DEMO_USER_ID);
+    const tourCode = db.prepare('SELECT id FROM tour_codes WHERE user_id = ?').get(DEMO_USER_ID);
     const now = Date.now();
     const orderId = uuidv4();
     const totalPrice = unitPrice * quantity;
@@ -533,18 +491,16 @@ app.post("/api/orders", (req, res) => {
   }
 });
 
-app.post("/api/orders/:id/pay", (req, res) => {
+app.post('/api/orders/:id/pay', (req, res) => {
   expireReservedOrders();
   const order = db
-    .prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
+    .prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?')
     .get(req.params.id, DEMO_USER_ID);
-  if (!order) return res.status(404).json({ error: "订单不存在" });
-  if (order.status !== "reserved")
-    return res
-      .status(400)
-      .json({ error: `订单状态为${order.status}，无法支付` });
+  if (!order) return res.status(404).json({ error: '订单不存在' });
+  if (order.status !== 'reserved')
+    return res.status(400).json({ error: `订单状态为${order.status}，无法支付` });
   if (order.expired_at && order.expired_at < Date.now()) {
-    return res.status(400).json({ error: "订单已过期" });
+    return res.status(400).json({ error: '订单已过期' });
   }
 
   db.prepare("UPDATE orders SET status = 'paid', paid_at = ? WHERE id = ?").run(
@@ -554,21 +510,15 @@ app.post("/api/orders/:id/pay", (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/orders/:id/verify", (req, res) => {
-  const { verifier = "点位工作人员" } = req.body;
-  const order = db
-    .prepare("SELECT * FROM orders WHERE id = ?")
-    .get(req.params.id);
-  if (!order) return res.status(404).json({ error: "订单不存在" });
-  if (order.status !== "paid")
-    return res
-      .status(400)
-      .json({ error: `订单状态为${order.status}，无法核销` });
+app.post('/api/orders/:id/verify', (req, res) => {
+  const { verifier = '点位工作人员' } = req.body;
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: '订单不存在' });
+  if (order.status !== 'paid')
+    return res.status(400).json({ error: `订单状态为${order.status}，无法核销` });
 
   const tx = db.transaction(() => {
-    db.prepare("UPDATE orders SET status = 'verified' WHERE id = ?").run(
-      order.id,
-    );
+    db.prepare("UPDATE orders SET status = 'verified' WHERE id = ?").run(order.id);
     db.prepare(
       `
       INSERT INTO verifications (id, order_id, spot_id, verified_at, verifier)
@@ -577,7 +527,7 @@ app.post("/api/orders/:id/verify", (req, res) => {
     ).run(
       uuidv4(),
       order.id,
-      order.item_type === "spot" ? order.item_id : null,
+      order.item_type === 'spot' ? order.item_id : null,
       Date.now(),
       verifier,
     );
@@ -586,32 +536,25 @@ app.post("/api/orders/:id/verify", (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/orders/:id/cancel", (req, res) => {
+app.post('/api/orders/:id/cancel', (req, res) => {
   expireReservedOrders();
   const order = db
-    .prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
+    .prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?')
     .get(req.params.id, DEMO_USER_ID);
-  if (!order) return res.status(404).json({ error: "订单不存在" });
-  if (!["reserved", "paid"].includes(order.status)) {
-    return res.status(400).json({ error: "该状态无法取消" });
+  if (!order) return res.status(404).json({ error: '订单不存在' });
+  if (!['reserved', 'paid'].includes(order.status)) {
+    return res.status(400).json({ error: '该状态无法取消' });
   }
 
   const tx = db.transaction(() => {
-    db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(
-      order.id,
-    );
-    releaseInventory(
-      order.item_type,
-      order.item_id,
-      order.date,
-      order.quantity,
-    );
+    db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(order.id);
+    releaseInventory(order.item_type, order.item_id, order.date, order.quantity);
   });
   tx();
   res.json({ ok: true });
 });
 
-app.get("/api/timeline", (req, res) => {
+app.get('/api/timeline', (req, res) => {
   try {
     expireReservedOrders();
     const orders = db
@@ -625,38 +568,36 @@ app.get("/api/timeline", (req, res) => {
       .all(DEMO_USER_ID);
 
     const timeline = orders.map((o) => ({
-      id: o.id || "",
-      title: o.item_name || "未命名项目",
-      date: o.date || "",
-      time: o.time_slot || "",
-      type: o.item_type || "",
-      status: o.status || "",
-      quantity: typeof o.quantity === "number" ? o.quantity : 1,
-      total_price: typeof o.total_price === "number" ? o.total_price : 0,
+      id: o.id || '',
+      title: o.item_name || '未命名项目',
+      date: o.date || '',
+      time: o.time_slot || '',
+      type: o.item_type || '',
+      status: o.status || '',
+      quantity: typeof o.quantity === 'number' ? o.quantity : 1,
+      total_price: typeof o.total_price === 'number' ? o.total_price : 0,
     }));
     res.json(timeline);
   } catch (e) {
-    console.error("[timeline] 查询出错:", e);
+    console.error('[timeline] 查询出错:', e);
     res.json([]);
   }
 });
 
-app.get("/api/favorites", (req, res) => {
+app.get('/api/favorites', (req, res) => {
   try {
     const favs = db
-      .prepare(
-        "SELECT * FROM favorites WHERE user_id = ? ORDER BY created_at DESC",
-      )
+      .prepare('SELECT * FROM favorites WHERE user_id = ? ORDER BY created_at DESC')
       .all(DEMO_USER_ID);
     const result = [];
     for (const f of favs) {
       if (!f.item_type || !f.item_id) continue;
-      if (f.item_type === "spot") {
+      if (f.item_type === 'spot') {
         const item = db
           .prepare(
-            "SELECT id, name, type, cover_image, rating, status FROM spots WHERE id = ? AND status = ?",
+            'SELECT id, name, type, cover_image, rating, status FROM spots WHERE id = ? AND status = ?',
           )
-          .get(f.item_id, "active");
+          .get(f.item_id, 'active');
         if (item) {
           result.push({
             id: f.id,
@@ -665,19 +606,19 @@ app.get("/api/favorites", (req, res) => {
             created_at: f.created_at,
             item: {
               id: item.id,
-              name: item.name || "未知景点",
-              type: item.type || "",
-              cover_image: item.cover_image || "",
-              rating: typeof item.rating === "number" ? item.rating : 0,
+              name: item.name || '未知景点',
+              type: item.type || '',
+              cover_image: item.cover_image || '',
+              rating: typeof item.rating === 'number' ? item.rating : 0,
             },
           });
         }
-      } else if (f.item_type === "homestay") {
+      } else if (f.item_type === 'homestay') {
         const item = db
           .prepare(
-            "SELECT id, name, cover_image, rating, status FROM homestays WHERE id = ? AND status = ?",
+            'SELECT id, name, cover_image, rating, status FROM homestays WHERE id = ? AND status = ?',
           )
-          .get(f.item_id, "active");
+          .get(f.item_id, 'active');
         if (item) {
           result.push({
             id: f.id,
@@ -686,19 +627,19 @@ app.get("/api/favorites", (req, res) => {
             created_at: f.created_at,
             item: {
               id: item.id,
-              name: item.name || "未知民宿",
-              type: "民宿",
-              cover_image: item.cover_image || "",
-              rating: typeof item.rating === "number" ? item.rating : 0,
+              name: item.name || '未知民宿',
+              type: '民宿',
+              cover_image: item.cover_image || '',
+              rating: typeof item.rating === 'number' ? item.rating : 0,
             },
           });
         }
-      } else if (f.item_type === "activity") {
+      } else if (f.item_type === 'activity') {
         const item = db
           .prepare(
-            "SELECT id, name, type, cover_image, rating, status FROM activities WHERE id = ? AND status = ?",
+            'SELECT id, name, type, cover_image, rating, status FROM activities WHERE id = ? AND status = ?',
           )
-          .get(f.item_id, "active");
+          .get(f.item_id, 'active');
         if (item) {
           result.push({
             id: f.id,
@@ -707,10 +648,10 @@ app.get("/api/favorites", (req, res) => {
             created_at: f.created_at,
             item: {
               id: item.id,
-              name: item.name || "未知活动",
-              type: item.type || "",
-              cover_image: item.cover_image || "",
-              rating: typeof item.rating === "number" ? item.rating : 0,
+              name: item.name || '未知活动',
+              type: item.type || '',
+              cover_image: item.cover_image || '',
+              rating: typeof item.rating === 'number' ? item.rating : 0,
             },
           });
         }
@@ -718,19 +659,19 @@ app.get("/api/favorites", (req, res) => {
     }
     res.json(result);
   } catch (e) {
-    console.error("[favorites] 查询出错:", e);
+    console.error('[favorites] 查询出错:', e);
     res.json([]);
   }
 });
 
-app.post("/api/favorites/toggle", (req, res) => {
+app.post('/api/favorites/toggle', (req, res) => {
   try {
     const { item_type, item_id } = req.body || {};
     if (!item_type || !item_id) {
-      return res.status(400).json({ error: "缺少参数" });
+      return res.status(400).json({ error: '缺少参数' });
     }
-    if (!["spot", "homestay", "activity"].includes(item_type)) {
-      return res.status(400).json({ error: "无效的收藏类型" });
+    if (!['spot', 'homestay', 'activity'].includes(item_type)) {
+      return res.status(400).json({ error: '无效的收藏类型' });
     }
 
     const existing = db
@@ -742,30 +683,30 @@ app.post("/api/favorites/toggle", (req, res) => {
       .get(DEMO_USER_ID, item_type, item_id);
 
     if (existing) {
-      db.prepare("DELETE FROM favorites WHERE id = ?").run(existing.id);
+      db.prepare('DELETE FROM favorites WHERE id = ?').run(existing.id);
       return res.json({ ok: true, favorited: false });
     }
 
     let itemExists = false;
-    if (item_type === "spot") {
+    if (item_type === 'spot') {
       const r = db
-        .prepare("SELECT id FROM spots WHERE id = ? AND status = ?")
-        .get(item_id, "active");
+        .prepare('SELECT id FROM spots WHERE id = ? AND status = ?')
+        .get(item_id, 'active');
       itemExists = !!r;
-    } else if (item_type === "homestay") {
+    } else if (item_type === 'homestay') {
       const r = db
-        .prepare("SELECT id FROM homestays WHERE id = ? AND status = ?")
-        .get(item_id, "active");
+        .prepare('SELECT id FROM homestays WHERE id = ? AND status = ?')
+        .get(item_id, 'active');
       itemExists = !!r;
-    } else if (item_type === "activity") {
+    } else if (item_type === 'activity') {
       const r = db
-        .prepare("SELECT id FROM activities WHERE id = ? AND status = ?")
-        .get(item_id, "active");
+        .prepare('SELECT id FROM activities WHERE id = ? AND status = ?')
+        .get(item_id, 'active');
       itemExists = !!r;
     }
 
     if (!itemExists) {
-      return res.status(400).json({ error: "该项目不存在或已下架" });
+      return res.status(400).json({ error: '该项目不存在或已下架' });
     }
 
     db.prepare(
@@ -776,27 +717,23 @@ app.post("/api/favorites/toggle", (req, res) => {
     ).run(uuidv4(), DEMO_USER_ID, item_type, item_id, Date.now());
     res.json({ ok: true, favorited: true });
   } catch (e) {
-    console.error("[favorites/toggle] 操作出错:", e);
-    res.status(500).json({ error: "操作失败" });
+    console.error('[favorites/toggle] 操作出错:', e);
+    res.status(500).json({ error: '操作失败' });
   }
 });
 
-app.post("/api/reviews", (req, res) => {
-  const { order_id, item_type, item_id, rating, content, travel_note } =
-    req.body;
-  if (!order_id || !rating) return res.status(400).json({ error: "缺少参数" });
+app.post('/api/reviews', (req, res) => {
+  const { order_id, item_type, item_id, rating, content, travel_note } = req.body;
+  if (!order_id || !rating) return res.status(400).json({ error: '缺少参数' });
 
   const order = db
-    .prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
+    .prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?')
     .get(order_id, DEMO_USER_ID);
-  if (!order) return res.status(404).json({ error: "订单不存在" });
-  if (order.status !== "verified")
-    return res.status(400).json({ error: "需核销后才能评价" });
+  if (!order) return res.status(404).json({ error: '订单不存在' });
+  if (order.status !== 'verified') return res.status(400).json({ error: '需核销后才能评价' });
 
-  const existing = db
-    .prepare("SELECT id FROM reviews WHERE order_id = ?")
-    .get(order_id);
-  if (existing) return res.status(400).json({ error: "已评价过" });
+  const existing = db.prepare('SELECT id FROM reviews WHERE order_id = ?').get(order_id);
+  if (existing) return res.status(400).json({ error: '已评价过' });
 
   const tx = db.transaction(() => {
     db.prepare(
@@ -811,8 +748,8 @@ app.post("/api/reviews", (req, res) => {
       item_type || order.item_type,
       item_id || order.item_id,
       rating,
-      content || "",
-      travel_note || "",
+      content || '',
+      travel_note || '',
       Date.now(),
     );
 
@@ -826,14 +763,12 @@ app.post("/api/reviews", (req, res) => {
       .get(item_type || order.item_type, item_id || order.item_id);
 
     const tbl =
-      (item_type || order.item_type) === "spot"
-        ? "spots"
-        : (item_type || order.item_type) === "homestay"
-          ? "homestays"
-          : "activities";
-    db.prepare(
-      `UPDATE ${tbl} SET rating = ?, review_count = ? WHERE id = ?`,
-    ).run(
+      (item_type || order.item_type) === 'spot'
+        ? 'spots'
+        : (item_type || order.item_type) === 'homestay'
+          ? 'homestays'
+          : 'activities';
+    db.prepare(`UPDATE ${tbl} SET rating = ?, review_count = ? WHERE id = ?`).run(
       Math.round(stats.avg_rating * 10) / 10,
       stats.cnt,
       item_id || order.item_id,
@@ -848,17 +783,15 @@ app.post("/api/reviews", (req, res) => {
   }
 });
 
-app.get("/api/stats/overview", (req, res) => {
+app.get('/api/stats/overview', (req, res) => {
   expireReservedOrders();
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = new Date().toISOString().split('T')[0];
   const activeCodes = db
     .prepare("SELECT COUNT(*) as c FROM tour_codes WHERE status = 'active'")
     .get().c;
-  const totalOrders = db.prepare("SELECT COUNT(*) as c FROM orders").get().c;
+  const totalOrders = db.prepare('SELECT COUNT(*) as c FROM orders').get().c;
   const paidOrders = db
-    .prepare(
-      "SELECT COUNT(*) as c FROM orders WHERE status IN ('paid', 'verified')",
-    )
+    .prepare("SELECT COUNT(*) as c FROM orders WHERE status IN ('paid', 'verified')")
     .get().c;
   const verifiedOrders = db
     .prepare("SELECT COUNT(*) as c FROM orders WHERE status = 'verified'")
@@ -879,8 +812,7 @@ app.get("/api/stats/overview", (req, res) => {
     .get().s;
 
   const conversionBase = totalOrders - cancelledOrders;
-  const conversion =
-    conversionBase > 0 ? Math.round((paidOrders / conversionBase) * 100) : 0;
+  const conversion = conversionBase > 0 ? Math.round((paidOrders / conversionBase) * 100) : 0;
 
   const verifyBaseOrders = db
     .prepare(
@@ -893,9 +825,7 @@ app.get("/api/stats/overview", (req, res) => {
     )
     .get(todayStr).c;
   const expiredPaid = db
-    .prepare(
-      `SELECT COUNT(*) as c FROM orders WHERE status = 'expired' AND paid_at IS NOT NULL`,
-    )
+    .prepare(`SELECT COUNT(*) as c FROM orders WHERE status = 'expired' AND paid_at IS NOT NULL`)
     .get().c;
   const pastPaidUnverified = db
     .prepare(
@@ -904,9 +834,7 @@ app.get("/api/stats/overview", (req, res) => {
     .get(todayStr).c;
   const verifyDenominator = verifiedOrders + expiredPaid + pastPaidUnverified;
   const verifyRate =
-    verifyDenominator > 0
-      ? Math.round((verifiedOrders / verifyDenominator) * 100)
-      : 0;
+    verifyDenominator > 0 ? Math.round((verifiedOrders / verifyDenominator) * 100) : 0;
 
   res.json({
     active_codes: activeCodes,
@@ -922,7 +850,7 @@ app.get("/api/stats/overview", (req, res) => {
   });
 });
 
-app.get("/api/stats/heatmap", (req, res) => {
+app.get('/api/stats/heatmap', (req, res) => {
   const spotHeat = db
     .prepare(
       `
@@ -950,7 +878,7 @@ app.get("/api/stats/heatmap", (req, res) => {
   res.json({ spots: spotHeat, activities: actHeat });
 });
 
-app.get("/api/stats/reputation", (req, res) => {
+app.get('/api/stats/reputation', (req, res) => {
   const spotRep = db
     .prepare(
       `
@@ -981,8 +909,8 @@ app.get("/api/stats/reputation", (req, res) => {
   res.json({ spots: spotRep, homestays: homestayRep, activities: actRep });
 });
 
-app.get("/api/admin/warnings", (req, res) => {
-  const today = new Date().toISOString().split("T")[0];
+app.get('/api/admin/warnings', (req, res) => {
+  const today = new Date().toISOString().split('T')[0];
   const spotWarn = db
     .prepare(
       `
@@ -1010,23 +938,22 @@ app.get("/api/admin/warnings", (req, res) => {
   res.json({ spots: spotWarn, activities: actWarn });
 });
 
-app.post("/api/admin/inventory/offline", (req, res) => {
+app.post('/api/admin/inventory/offline', (req, res) => {
   const { item_type, item_id, date } = req.body;
-  if (item_type === "spot") {
-    db.prepare(
-      "UPDATE spot_inventories SET status = 'offline' WHERE spot_id = ? AND date = ?",
-    ).run(item_id, date);
-  } else if (item_type === "activity") {
-    db.prepare(
-      "UPDATE activity_sessions SET status = 'offline' WHERE id = ?",
-    ).run(item_id);
+  if (item_type === 'spot') {
+    db.prepare("UPDATE spot_inventories SET status = 'offline' WHERE spot_id = ? AND date = ?").run(
+      item_id,
+      date,
+    );
+  } else if (item_type === 'activity') {
+    db.prepare("UPDATE activity_sessions SET status = 'offline' WHERE id = ?").run(item_id);
   }
   res.json({ ok: true });
 });
 
-app.post("/api/admin/inventory/online", (req, res) => {
+app.post('/api/admin/inventory/online', (req, res) => {
   const { item_type, item_id, date } = req.body;
-  if (item_type === "spot") {
+  if (item_type === 'spot') {
     db.prepare(
       `
       UPDATE spot_inventories
@@ -1034,7 +961,7 @@ app.post("/api/admin/inventory/online", (req, res) => {
       WHERE spot_id = ? AND date = ?
     `,
     ).run(item_id, date);
-  } else if (item_type === "activity") {
+  } else if (item_type === 'activity') {
     db.prepare(
       `
       UPDATE activity_sessions
@@ -1067,24 +994,23 @@ function recomputeSpotReputation(spotId) {
   let weightedRating = 0;
   if (totalCount > 0) {
     weightedRating =
-      (reviewStats.cnt * reviewStats.avg_rating +
-        noteStats.cnt * noteStats.avg_rating) /
+      (reviewStats.cnt * reviewStats.avg_rating + noteStats.cnt * noteStats.avg_rating) /
       totalCount;
   }
 
-  db.prepare("UPDATE spots SET rating = ?, review_count = ? WHERE id = ?").run(
+  db.prepare('UPDATE spots SET rating = ?, review_count = ? WHERE id = ?').run(
     Math.round(weightedRating * 10) / 10,
     totalCount,
     spotId,
   );
 }
 
-app.get("/api/travel-notes", (req, res) => {
+app.get('/api/travel-notes', (req, res) => {
   try {
     const {
-      status = "approved",
+      status = 'approved',
       featured,
-      sort = "hot",
+      sort = 'hot',
       spot_id,
       user_id,
       page = 1,
@@ -1099,38 +1025,36 @@ app.get("/api/travel-notes", (req, res) => {
     `;
     const params = [];
 
-    if (status && status !== "all") {
-      sql += " AND tn.status = ?";
+    if (status && status !== 'all') {
+      sql += ' AND tn.status = ?';
       params.push(status);
     }
-    if (featured === "1" || featured === "true") {
-      sql += " AND tn.is_featured = 1";
+    if (featured === '1' || featured === 'true') {
+      sql += ' AND tn.is_featured = 1';
     }
     if (spot_id) {
-      sql +=
-        " AND tn.id IN (SELECT travel_note_id FROM travel_note_spots WHERE spot_id = ?)";
+      sql += ' AND tn.id IN (SELECT travel_note_id FROM travel_note_spots WHERE spot_id = ?)';
       params.push(spot_id);
     }
     if (user_id) {
-      sql += " AND tn.user_id = ?";
+      sql += ' AND tn.user_id = ?';
       params.push(user_id);
     }
 
-    if (sort === "hot") {
+    if (sort === 'hot') {
       sql +=
-        " ORDER BY (tn.like_count * 3 + tn.comment_count * 2 + tn.view_count + tn.favorite_count * 2) DESC, tn.submitted_at DESC";
-    } else if (sort === "newest") {
-      sql += " ORDER BY tn.submitted_at DESC";
-    } else if (sort === "featured") {
-      sql +=
-        " ORDER BY tn.is_featured DESC, tn.featured_at DESC, tn.submitted_at DESC";
+        ' ORDER BY (tn.like_count * 3 + tn.comment_count * 2 + tn.view_count + tn.favorite_count * 2) DESC, tn.submitted_at DESC';
+    } else if (sort === 'newest') {
+      sql += ' ORDER BY tn.submitted_at DESC';
+    } else if (sort === 'featured') {
+      sql += ' ORDER BY tn.is_featured DESC, tn.featured_at DESC, tn.submitted_at DESC';
     } else {
-      sql += " ORDER BY tn.submitted_at DESC";
+      sql += ' ORDER BY tn.submitted_at DESC';
     }
 
     const p = parseInt(page) || 1;
     const ps = parseInt(page_size) || 20;
-    sql += " LIMIT ? OFFSET ?";
+    sql += ' LIMIT ? OFFSET ?';
     params.push(ps, (p - 1) * ps);
 
     const notes = db.prepare(sql).all(...params);
@@ -1141,9 +1065,9 @@ app.get("/api/travel-notes", (req, res) => {
       user_name: n.user_name,
       user_avatar: n.user_avatar,
       title: n.title,
-      content: n.content ? n.content.slice(0, 120) : "",
+      content: n.content ? n.content.slice(0, 120) : '',
       cover_image: n.cover_image,
-      rating: typeof n.rating === "number" ? n.rating : 0,
+      rating: typeof n.rating === 'number' ? n.rating : 0,
       status: n.status,
       is_featured: !!n.is_featured,
       view_count: n.view_count || 0,
@@ -1156,12 +1080,12 @@ app.get("/api/travel-notes", (req, res) => {
 
     res.json(enriched);
   } catch (e) {
-    console.error("[travel-notes/list] error:", e);
-    res.status(500).json({ error: "查询失败" });
+    console.error('[travel-notes/list] error:', e);
+    res.status(500).json({ error: '查询失败' });
   }
 });
 
-app.get("/api/travel-notes/featured", (req, res) => {
+app.get('/api/travel-notes/featured', (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 6;
     const notes = db
@@ -1189,12 +1113,12 @@ app.get("/api/travel-notes/featured", (req, res) => {
       })),
     );
   } catch (e) {
-    console.error("[travel-notes/featured] error:", e);
+    console.error('[travel-notes/featured] error:', e);
     res.json([]);
   }
 });
 
-app.get("/api/travel-notes/:id", (req, res) => {
+app.get('/api/travel-notes/:id', (req, res) => {
   try {
     const note = db
       .prepare(
@@ -1207,11 +1131,9 @@ app.get("/api/travel-notes/:id", (req, res) => {
       )
       .get(req.params.id);
 
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
-    db.prepare(
-      "UPDATE travel_notes SET view_count = view_count + 1 WHERE id = ?",
-    ).run(note.id);
+    db.prepare('UPDATE travel_notes SET view_count = view_count + 1 WHERE id = ?').run(note.id);
 
     const spots = db
       .prepare(
@@ -1227,20 +1149,16 @@ app.get("/api/travel-notes/:id", (req, res) => {
 
     const images = db
       .prepare(
-        "SELECT image_url, sort_order FROM travel_note_images WHERE travel_note_id = ? ORDER BY sort_order ASC",
+        'SELECT image_url, sort_order FROM travel_note_images WHERE travel_note_id = ? ORDER BY sort_order ASC',
       )
       .all(note.id);
 
     const liked = db
-      .prepare(
-        "SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?",
-      )
+      .prepare('SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?')
       .get(note.id, DEMO_USER_ID);
 
     const favorited = db
-      .prepare(
-        "SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?",
-      )
+      .prepare('SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?')
       .get(note.id, DEMO_USER_ID);
 
     const rawComments = db
@@ -1287,7 +1205,7 @@ app.get("/api/travel-notes/:id", (req, res) => {
       title: note.title,
       content: note.content,
       cover_image: note.cover_image,
-      rating: typeof note.rating === "number" ? note.rating : 0,
+      rating: typeof note.rating === 'number' ? note.rating : 0,
       status: note.status,
       is_featured: !!note.is_featured,
       view_count: (note.view_count || 0) + 1,
@@ -1306,42 +1224,33 @@ app.get("/api/travel-notes/:id", (req, res) => {
       comments,
     });
   } catch (e) {
-    console.error("[travel-notes/detail] error:", e);
-    res.status(500).json({ error: "查询失败" });
+    console.error('[travel-notes/detail] error:', e);
+    res.status(500).json({ error: '查询失败' });
   }
 });
 
-app.post("/api/travel-notes", (req, res) => {
+app.post('/api/travel-notes', (req, res) => {
   try {
-    const {
-      title,
-      content,
-      cover_image,
-      spots = [],
-      images = [],
-      rating,
-    } = req.body;
+    const { title, content, cover_image, spots = [], images = [], rating } = req.body;
     if (!title || !content) {
-      return res.status(400).json({ error: "标题和内容不能为空" });
+      return res.status(400).json({ error: '标题和内容不能为空' });
     }
 
     const spotIds = spots.map((s) => s.spot_id).filter(Boolean);
     if (spotIds.length > 0) {
       const validSpots = db
         .prepare(
-          `SELECT id FROM spots WHERE id IN (${spotIds.map(() => "?").join(",")}) AND status = 'active'`,
+          `SELECT id FROM spots WHERE id IN (${spotIds.map(() => '?').join(',')}) AND status = 'active'`,
         )
         .all(...spotIds);
       if (validSpots.length !== new Set(spotIds).size) {
-        return res.status(400).json({ error: "包含无效的点位" });
+        return res.status(400).json({ error: '包含无效的点位' });
       }
     }
 
     const avgSpotRating =
       spots.filter((s) => s.spot_rating).length > 0
-        ? spots
-            .filter((s) => s.spot_rating)
-            .reduce((a, b) => a + (b.spot_rating || 0), 0) /
+        ? spots.filter((s) => s.spot_rating).reduce((a, b) => a + (b.spot_rating || 0), 0) /
           spots.filter((s) => s.spot_rating).length
         : rating || 0;
 
@@ -1365,7 +1274,7 @@ app.post("/api/travel-notes", (req, res) => {
       );
 
       const insertSpot = db.prepare(
-        "INSERT INTO travel_note_spots (id, travel_note_id, spot_id, spot_rating, spot_comment, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+        'INSERT INTO travel_note_spots (id, travel_note_id, spot_id, spot_rating, spot_comment, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
       );
       spots.forEach((s, idx) => {
         if (s.spot_id) {
@@ -1374,14 +1283,14 @@ app.post("/api/travel-notes", (req, res) => {
             noteId,
             s.spot_id,
             s.spot_rating || null,
-            s.spot_comment || "",
+            s.spot_comment || '',
             idx,
           );
         }
       });
 
       const insertImg = db.prepare(
-        "INSERT INTO travel_note_images (id, travel_note_id, image_url, sort_order) VALUES (?, ?, ?, ?)",
+        'INSERT INTO travel_note_images (id, travel_note_id, image_url, sort_order) VALUES (?, ?, ?, ?)',
       );
       (images || []).forEach((img, idx) => {
         if (img) insertImg.run(uuidv4(), noteId, img, idx);
@@ -1391,136 +1300,116 @@ app.post("/api/travel-notes", (req, res) => {
     tx();
     res.json({ ok: true, id: noteId });
   } catch (e) {
-    console.error("[travel-notes/create] error:", e);
-    res.status(500).json({ error: "发布失败" });
+    console.error('[travel-notes/create] error:', e);
+    res.status(500).json({ error: '发布失败' });
   }
 });
 
-app.delete("/api/travel-notes/:id", (req, res) => {
+app.delete('/api/travel-notes/:id', (req, res) => {
   try {
-    const note = db
-      .prepare("SELECT * FROM travel_notes WHERE id = ?")
-      .get(req.params.id);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    const note = db.prepare('SELECT * FROM travel_notes WHERE id = ?').get(req.params.id);
+    if (!note) return res.status(404).json({ error: '游记不存在' });
     if (note.user_id !== DEMO_USER_ID) {
-      return res.status(403).json({ error: "无权限删除" });
+      return res.status(403).json({ error: '无权限删除' });
     }
 
     const affectedSpots = db
-      .prepare(
-        "SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?",
-      )
+      .prepare('SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?')
       .all(note.id);
 
-    db.prepare("DELETE FROM travel_notes WHERE id = ?").run(note.id);
+    db.prepare('DELETE FROM travel_notes WHERE id = ?').run(note.id);
 
     affectedSpots.forEach((s) => recomputeSpotReputation(s.spot_id));
 
     res.json({ ok: true });
   } catch (e) {
-    console.error("[travel-notes/delete] error:", e);
-    res.status(500).json({ error: "删除失败" });
+    console.error('[travel-notes/delete] error:', e);
+    res.status(500).json({ error: '删除失败' });
   }
 });
 
-app.post("/api/travel-notes/:id/like", (req, res) => {
+app.post('/api/travel-notes/:id/like', (req, res) => {
   try {
     const noteId = req.params.id;
     const note = db
-      .prepare(
-        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
-      )
+      .prepare("SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'")
       .get(noteId);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
     const existing = db
-      .prepare(
-        "SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?",
-      )
+      .prepare('SELECT id FROM travel_note_likes WHERE travel_note_id = ? AND user_id = ?')
       .get(noteId, DEMO_USER_ID);
 
     if (existing) {
-      db.prepare("DELETE FROM travel_note_likes WHERE id = ?").run(existing.id);
-      db.prepare(
-        "UPDATE travel_notes SET like_count = MAX(0, like_count - 1) WHERE id = ?",
-      ).run(noteId);
+      db.prepare('DELETE FROM travel_note_likes WHERE id = ?').run(existing.id);
+      db.prepare('UPDATE travel_notes SET like_count = MAX(0, like_count - 1) WHERE id = ?').run(
+        noteId,
+      );
       return res.json({ ok: true, liked: false });
     }
 
     db.prepare(
-      "INSERT INTO travel_note_likes (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+      'INSERT INTO travel_note_likes (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)',
     ).run(uuidv4(), noteId, DEMO_USER_ID, Date.now());
-    db.prepare(
-      "UPDATE travel_notes SET like_count = like_count + 1 WHERE id = ?",
-    ).run(noteId);
+    db.prepare('UPDATE travel_notes SET like_count = like_count + 1 WHERE id = ?').run(noteId);
     res.json({ ok: true, liked: true });
   } catch (e) {
-    console.error("[travel-notes/like] error:", e);
-    res.status(500).json({ error: "操作失败" });
+    console.error('[travel-notes/like] error:', e);
+    res.status(500).json({ error: '操作失败' });
   }
 });
 
-app.post("/api/travel-notes/:id/favorite", (req, res) => {
+app.post('/api/travel-notes/:id/favorite', (req, res) => {
   try {
     const noteId = req.params.id;
     const note = db
-      .prepare(
-        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
-      )
+      .prepare("SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'")
       .get(noteId);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
     const existing = db
-      .prepare(
-        "SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?",
-      )
+      .prepare('SELECT id FROM travel_note_favorites WHERE travel_note_id = ? AND user_id = ?')
       .get(noteId, DEMO_USER_ID);
 
     if (existing) {
-      db.prepare("DELETE FROM travel_note_favorites WHERE id = ?").run(
-        existing.id,
-      );
+      db.prepare('DELETE FROM travel_note_favorites WHERE id = ?').run(existing.id);
       db.prepare(
-        "UPDATE travel_notes SET favorite_count = MAX(0, favorite_count - 1) WHERE id = ?",
+        'UPDATE travel_notes SET favorite_count = MAX(0, favorite_count - 1) WHERE id = ?',
       ).run(noteId);
       return res.json({ ok: true, favorited: false });
     }
 
     db.prepare(
-      "INSERT INTO travel_note_favorites (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+      'INSERT INTO travel_note_favorites (id, travel_note_id, user_id, created_at) VALUES (?, ?, ?, ?)',
     ).run(uuidv4(), noteId, DEMO_USER_ID, Date.now());
-    db.prepare(
-      "UPDATE travel_notes SET favorite_count = favorite_count + 1 WHERE id = ?",
-    ).run(noteId);
+    db.prepare('UPDATE travel_notes SET favorite_count = favorite_count + 1 WHERE id = ?').run(
+      noteId,
+    );
     res.json({ ok: true, favorited: true });
   } catch (e) {
-    console.error("[travel-notes/favorite] error:", e);
-    res.status(500).json({ error: "操作失败" });
+    console.error('[travel-notes/favorite] error:', e);
+    res.status(500).json({ error: '操作失败' });
   }
 });
 
-app.post("/api/travel-notes/:id/comments", (req, res) => {
+app.post('/api/travel-notes/:id/comments', (req, res) => {
   try {
     const noteId = req.params.id;
     const { content, parent_id } = req.body;
     if (!content || !content.trim()) {
-      return res.status(400).json({ error: "评论内容不能为空" });
+      return res.status(400).json({ error: '评论内容不能为空' });
     }
 
     const note = db
-      .prepare(
-        "SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'",
-      )
+      .prepare("SELECT id FROM travel_notes WHERE id = ? AND status = 'approved'")
       .get(noteId);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
     if (parent_id) {
       const parent = db
-        .prepare(
-          "SELECT id FROM travel_note_comments WHERE id = ? AND travel_note_id = ?",
-        )
+        .prepare('SELECT id FROM travel_note_comments WHERE id = ? AND travel_note_id = ?')
         .get(parent_id, noteId);
-      if (!parent) return res.status(400).json({ error: "回复的评论不存在" });
+      if (!parent) return res.status(400).json({ error: '回复的评论不存在' });
     }
 
     const commentId = uuidv4();
@@ -1528,17 +1417,10 @@ app.post("/api/travel-notes/:id/comments", (req, res) => {
 
     db.prepare(
       "INSERT INTO travel_note_comments (id, travel_note_id, user_id, parent_id, content, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)",
-    ).run(
-      commentId,
+    ).run(commentId, noteId, DEMO_USER_ID, parent_id || null, content.trim(), now);
+    db.prepare('UPDATE travel_notes SET comment_count = comment_count + 1 WHERE id = ?').run(
       noteId,
-      DEMO_USER_ID,
-      parent_id || null,
-      content.trim(),
-      now,
     );
-    db.prepare(
-      "UPDATE travel_notes SET comment_count = comment_count + 1 WHERE id = ?",
-    ).run(noteId);
 
     const comment = db
       .prepare(
@@ -1565,12 +1447,12 @@ app.post("/api/travel-notes/:id/comments", (req, res) => {
       },
     });
   } catch (e) {
-    console.error("[travel-notes/comments] error:", e);
-    res.status(500).json({ error: "评论失败" });
+    console.error('[travel-notes/comments] error:', e);
+    res.status(500).json({ error: '评论失败' });
   }
 });
 
-app.get("/api/spots/:id/travel-notes", (req, res) => {
+app.get('/api/spots/:id/travel-notes', (req, res) => {
   try {
     const spotId = req.params.id;
     const notes = db
@@ -1594,7 +1476,7 @@ app.get("/api/spots/:id/travel-notes", (req, res) => {
         user_name: n.user_name,
         user_avatar: n.user_avatar,
         title: n.title,
-        content: n.content ? n.content.slice(0, 80) : "",
+        content: n.content ? n.content.slice(0, 80) : '',
         cover_image: n.cover_image,
         spot_rating: n.spot_rating,
         spot_comment: n.spot_comment,
@@ -1604,12 +1486,12 @@ app.get("/api/spots/:id/travel-notes", (req, res) => {
       })),
     );
   } catch (e) {
-    console.error("[spots/travel-notes] error:", e);
+    console.error('[spots/travel-notes] error:', e);
     res.json([]);
   }
 });
 
-app.get("/api/user/travel-notes", (req, res) => {
+app.get('/api/user/travel-notes', (req, res) => {
   try {
     const notes = db
       .prepare(
@@ -1642,12 +1524,12 @@ app.get("/api/user/travel-notes", (req, res) => {
       })),
     );
   } catch (e) {
-    console.error("[user/travel-notes] error:", e);
+    console.error('[user/travel-notes] error:', e);
     res.json([]);
   }
 });
 
-app.get("/api/user/travel-note-favorites", (req, res) => {
+app.get('/api/user/travel-note-favorites', (req, res) => {
   try {
     const favs = db
       .prepare(
@@ -1680,15 +1562,15 @@ app.get("/api/user/travel-note-favorites", (req, res) => {
       })),
     );
   } catch (e) {
-    console.error("[user/travel-note-favorites] error:", e);
+    console.error('[user/travel-note-favorites] error:', e);
     res.json([]);
   }
 });
 
-app.get("/api/user/travel-note-activity", (req, res) => {
+app.get('/api/user/travel-note-activity', (req, res) => {
   try {
     const myNoteIds = db
-      .prepare("SELECT id, title FROM travel_notes WHERE user_id = ?")
+      .prepare('SELECT id, title FROM travel_notes WHERE user_id = ?')
       .all(DEMO_USER_ID);
 
     const activities = [];
@@ -1707,9 +1589,9 @@ app.get("/api/user/travel-note-activity", (req, res) => {
         .all(note.id);
       likes.forEach((l) =>
         activities.push({
-          type: "like",
+          type: 'like',
           from_user_id: l.user_id,
-          from_user_name: l.user_name || "游客",
+          from_user_name: l.user_name || '游客',
           travel_note_id: note.id,
           note_title: note.title,
           created_at: l.created_at,
@@ -1729,9 +1611,9 @@ app.get("/api/user/travel-note-activity", (req, res) => {
         .all(note.id);
       comments.forEach((c) =>
         activities.push({
-          type: "comment",
+          type: 'comment',
           from_user_id: c.user_id,
-          from_user_name: c.user_name || "游客",
+          from_user_name: c.user_name || '游客',
           travel_note_id: note.id,
           note_title: note.title,
           content: c.content,
@@ -1752,9 +1634,9 @@ app.get("/api/user/travel-note-activity", (req, res) => {
         .all(note.id);
       favs.forEach((f) =>
         activities.push({
-          type: "favorite",
+          type: 'favorite',
           from_user_id: f.user_id,
-          from_user_name: f.user_name || "游客",
+          from_user_name: f.user_name || '游客',
           travel_note_id: note.id,
           note_title: note.title,
           created_at: f.created_at,
@@ -1763,9 +1645,9 @@ app.get("/api/user/travel-note-activity", (req, res) => {
 
       if (note.is_featured && note.featured_at) {
         activities.push({
-          type: "featured",
-          from_user_id: "system",
-          from_user_name: "运营团队",
+          type: 'featured',
+          from_user_id: 'system',
+          from_user_name: '运营团队',
           travel_note_id: note.id,
           note_title: note.title,
           created_at: note.featured_at,
@@ -1776,107 +1658,88 @@ app.get("/api/user/travel-note-activity", (req, res) => {
     activities.sort((a, b) => b.created_at - a.created_at);
     res.json(activities.slice(0, 50));
   } catch (e) {
-    console.error("[user/travel-note-activity] error:", e);
+    console.error('[user/travel-note-activity] error:', e);
     res.json([]);
   }
 });
 
-app.post("/api/admin/travel-notes/:id/review", (req, res) => {
+app.post('/api/admin/travel-notes/:id/review', (req, res) => {
   try {
-    const { action, reason = "" } = req.body;
-    const note = db
-      .prepare("SELECT * FROM travel_notes WHERE id = ?")
-      .get(req.params.id);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    const { action, reason = '' } = req.body;
+    const note = db.prepare('SELECT * FROM travel_notes WHERE id = ?').get(req.params.id);
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
     const now = Date.now();
     let newStatus = note.status;
 
-    if (action === "approve") {
-      newStatus = "approved";
-    } else if (action === "reject") {
-      newStatus = "rejected";
-    } else if (action === "offline") {
-      newStatus = "offline";
+    if (action === 'approve') {
+      newStatus = 'approved';
+    } else if (action === 'reject') {
+      newStatus = 'rejected';
+    } else if (action === 'offline') {
+      newStatus = 'offline';
     } else {
-      return res.status(400).json({ error: "无效操作" });
+      return res.status(400).json({ error: '无效操作' });
     }
 
     const affectedSpots = db
-      .prepare(
-        "SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?",
-      )
+      .prepare('SELECT DISTINCT spot_id FROM travel_note_spots WHERE travel_note_id = ?')
       .all(note.id);
 
     db.prepare(
-      "UPDATE travel_notes SET status = ?, reviewed_at = ?, reviewed_by = ?, review_reason = ? WHERE id = ?",
-    ).run(newStatus, now, "运营管理员", reason, note.id);
+      'UPDATE travel_notes SET status = ?, reviewed_at = ?, reviewed_by = ?, review_reason = ? WHERE id = ?',
+    ).run(newStatus, now, '运营管理员', reason, note.id);
 
     affectedSpots.forEach((s) => recomputeSpotReputation(s.spot_id));
 
     res.json({ ok: true, status: newStatus });
   } catch (e) {
-    console.error("[admin/travel-notes/review] error:", e);
-    res.status(500).json({ error: "操作失败" });
+    console.error('[admin/travel-notes/review] error:', e);
+    res.status(500).json({ error: '操作失败' });
   }
 });
 
-app.post("/api/admin/travel-notes/:id/feature", (req, res) => {
+app.post('/api/admin/travel-notes/:id/feature', (req, res) => {
   try {
     const { featured = true } = req.body;
-    const note = db
-      .prepare("SELECT * FROM travel_notes WHERE id = ?")
-      .get(req.params.id);
-    if (!note) return res.status(404).json({ error: "游记不存在" });
+    const note = db.prepare('SELECT * FROM travel_notes WHERE id = ?').get(req.params.id);
+    if (!note) return res.status(404).json({ error: '游记不存在' });
 
-    db.prepare(
-      "UPDATE travel_notes SET is_featured = ?, featured_at = ? WHERE id = ?",
-    ).run(featured ? 1 : 0, featured ? Date.now() : null, note.id);
+    db.prepare('UPDATE travel_notes SET is_featured = ?, featured_at = ? WHERE id = ?').run(
+      featured ? 1 : 0,
+      featured ? Date.now() : null,
+      note.id,
+    );
 
     res.json({ ok: true, featured: !!featured });
   } catch (e) {
-    console.error("[admin/travel-notes/feature] error:", e);
-    res.status(500).json({ error: "操作失败" });
+    console.error('[admin/travel-notes/feature] error:', e);
+    res.status(500).json({ error: '操作失败' });
   }
 });
 
-app.get("/api/stats/travel-notes", (req, res) => {
+app.get('/api/stats/travel-notes', (req, res) => {
   try {
-    const totalNotes = db
-      .prepare("SELECT COUNT(*) as c FROM travel_notes")
-      .get().c;
+    const totalNotes = db.prepare('SELECT COUNT(*) as c FROM travel_notes').get().c;
     const approvedNotes = db
-      .prepare(
-        "SELECT COUNT(*) as c FROM travel_notes WHERE status = 'approved'",
-      )
+      .prepare("SELECT COUNT(*) as c FROM travel_notes WHERE status = 'approved'")
       .get().c;
     const pendingNotes = db
-      .prepare(
-        "SELECT COUNT(*) as c FROM travel_notes WHERE status = 'pending'",
-      )
+      .prepare("SELECT COUNT(*) as c FROM travel_notes WHERE status = 'pending'")
       .get().c;
     const featuredNotes = db
-      .prepare("SELECT COUNT(*) as c FROM travel_notes WHERE is_featured = 1")
+      .prepare('SELECT COUNT(*) as c FROM travel_notes WHERE is_featured = 1')
       .get().c;
-    const totalLikes = db
-      .prepare("SELECT COUNT(*) as c FROM travel_note_likes")
-      .get().c;
-    const totalComments = db
-      .prepare("SELECT COUNT(*) as c FROM travel_note_comments")
-      .get().c;
-    const totalFavorites = db
-      .prepare("SELECT COUNT(*) as c FROM travel_note_favorites")
-      .get().c;
+    const totalLikes = db.prepare('SELECT COUNT(*) as c FROM travel_note_likes').get().c;
+    const totalComments = db.prepare('SELECT COUNT(*) as c FROM travel_note_comments').get().c;
+    const totalFavorites = db.prepare('SELECT COUNT(*) as c FROM travel_note_favorites').get().c;
     const totalViews = db
-      .prepare("SELECT COALESCE(SUM(view_count), 0) as s FROM travel_notes")
+      .prepare('SELECT COALESCE(SUM(view_count), 0) as s FROM travel_notes')
       .get().s;
 
-    const approvalRate =
-      totalNotes > 0 ? Math.round((approvedNotes / totalNotes) * 100) : 0;
-    const featureRate =
-      approvedNotes > 0 ? Math.round((featuredNotes / approvedNotes) * 100) : 0;
-    const heatScore =
-      totalLikes * 3 + totalComments * 2 + totalFavorites * 2 + totalViews;
+    const approvalRate = totalNotes > 0 ? Math.round((approvedNotes / totalNotes) * 100) : 0;
+    const featureRate = approvedNotes > 0 ? Math.round((featuredNotes / approvedNotes) * 100) : 0;
+    const heatScore = totalLikes * 3 + totalComments * 2 + totalFavorites * 2 + totalViews;
 
     const spotImpact = db
       .prepare(
@@ -1941,8 +1804,8 @@ app.get("/api/stats/travel-notes", (req, res) => {
       hot_notes: hotNotes,
     });
   } catch (e) {
-    console.error("[stats/travel-notes] error:", e);
-    res.status(500).json({ error: "统计失败" });
+    console.error('[stats/travel-notes] error:', e);
+    res.status(500).json({ error: '统计失败' });
   }
 });
 
