@@ -23,10 +23,54 @@ db.pragma("foreign_keys = ON");
 
 const DEMO_USER_ID = "user_demo_001";
 
+function releaseInventory(itemType, itemId, date, quantity) {
+  if (itemType === "spot") {
+    db.prepare(
+      `
+      UPDATE spot_inventories
+      SET booked_quota = MAX(0, booked_quota - ?),
+          status = CASE
+            WHEN status = 'offline' THEN 'offline'
+            WHEN MAX(0, booked_quota - ?) < total_quota THEN 'available'
+            ELSE status
+          END
+      WHERE spot_id = ? AND date = ?
+    `,
+    ).run(quantity, quantity, itemId, date);
+  } else if (itemType === "homestay") {
+    db.prepare(
+      `
+      UPDATE homestay_inventories
+      SET booked_rooms = MAX(0, booked_rooms - ?),
+          status = CASE
+            WHEN status = 'offline' THEN 'offline'
+            WHEN MAX(0, booked_rooms - ?) < total_rooms THEN 'available'
+            ELSE status
+          END
+      WHERE room_id = ? AND date = ?
+    `,
+    ).run(quantity, quantity, itemId, date);
+  } else if (itemType === "activity") {
+    db.prepare(
+      `
+      UPDATE activity_sessions
+      SET booked_quota = MAX(0, booked_quota - ?),
+          status = CASE
+            WHEN status = 'offline' THEN 'offline'
+            WHEN MAX(0, booked_quota - ?) < total_quota THEN 'available'
+            ELSE status
+          END
+      WHERE id = ?
+    `,
+    ).run(quantity, quantity, itemId);
+  }
+}
+
 function expireReservedOrders() {
   const now = Date.now();
+  const todayStr = new Date().toISOString().split("T")[0];
   const tx = db.transaction(() => {
-    const expiredOrders = db
+    const expiredReserved = db
       .prepare(
         `
       SELECT o.id, o.item_type, o.item_id, o.quantity, o.date
@@ -36,44 +80,44 @@ function expireReservedOrders() {
       )
       .all(now);
 
-    for (const order of expiredOrders) {
+    for (const order of expiredReserved) {
       db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(
         order.id,
       );
-
-      if (order.item_type === "spot") {
-        db.prepare(
-          `
-          UPDATE spot_inventories
-          SET booked_quota = MAX(0, booked_quota - ?),
-              status = CASE WHEN booked_quota - ? < total_quota THEN 'available' ELSE status END
-          WHERE spot_id = ? AND date = ?
-        `,
-        ).run(order.quantity, order.quantity, order.item_id, order.date);
-      } else if (order.item_type === "homestay") {
-        db.prepare(
-          `
-          UPDATE homestay_inventories
-          SET booked_rooms = MAX(0, booked_rooms - ?),
-              status = CASE WHEN booked_rooms - ? < total_rooms THEN 'available' ELSE status END
-          WHERE room_id = ? AND date = ?
-        `,
-        ).run(order.quantity, order.quantity, order.item_id, order.date);
-      } else if (order.item_type === "activity") {
-        db.prepare(
-          `
-          UPDATE activity_sessions
-          SET booked_quota = MAX(0, booked_quota - ?),
-              status = CASE WHEN booked_quota - ? < total_quota THEN 'available' ELSE status END
-          WHERE id = ?
-        `,
-        ).run(order.quantity, order.quantity, order.item_id);
-      }
+      releaseInventory(
+        order.item_type,
+        order.item_id,
+        order.date,
+        order.quantity,
+      );
     }
-    return expiredOrders.length;
+
+    const expiredPaid = db
+      .prepare(
+        `
+      SELECT o.id, o.item_type, o.item_id, o.quantity, o.date, o.time_slot
+      FROM orders o
+      WHERE o.status = 'paid' AND o.date IS NOT NULL AND o.date < ?
+    `,
+      )
+      .all(todayStr);
+
+    for (const order of expiredPaid) {
+      db.prepare("UPDATE orders SET status = 'expired' WHERE id = ?").run(
+        order.id,
+      );
+      releaseInventory(
+        order.item_type,
+        order.item_id,
+        order.date,
+        order.quantity,
+      );
+    }
+
+    return expiredReserved.length + expiredPaid.length;
   });
   const count = tx();
-  if (count > 0) console.log(`[清理] 释放 ${count} 个超时未支付订单`);
+  if (count > 0) console.log(`[清理] 释放 ${count} 个超时/过期订单名额`);
 }
 
 setInterval(expireReservedOrders, 30000);
@@ -278,7 +322,7 @@ app.post("/api/orders", (req, res) => {
 
     if (item_type === "spot") {
       const spot = db
-        .prepare("SELECT name, price FROM spots WHERE id = ?")
+        .prepare("SELECT name, price, capacity_per_day FROM spots WHERE id = ?")
         .get(item_id);
       if (!spot) throw new Error("景点不存在");
       itemName = `${spot.name}（门票）`;
@@ -290,8 +334,27 @@ app.post("/api/orders", (req, res) => {
         )
         .get(item_id, date);
       if (!inv) throw new Error("该日期暂无库存");
+
+      const dailyStats = db
+        .prepare(
+          `
+        SELECT COALESCE(SUM(quantity), 0) as used
+        FROM orders
+        WHERE item_type = 'spot' AND item_id = ? AND date = ?
+          AND status IN ('reserved', 'paid', 'verified')
+      `,
+        )
+        .get(item_id, date);
+      const dailyUsed = dailyStats.used + quantity;
+      if (dailyUsed > spot.capacity_per_day) {
+        throw new Error(
+          `该景点当日客流承载已达上限（${spot.capacity_per_day}人）`,
+        );
+      }
+
       if (
         inv.status === "full" ||
+        inv.status === "offline" ||
         inv.booked_quota + quantity > inv.total_quota
       ) {
         throw new Error("该日期名额已满");
@@ -300,7 +363,11 @@ app.post("/api/orders", (req, res) => {
         `
         UPDATE spot_inventories
         SET booked_quota = booked_quota + ?,
-            status = CASE WHEN booked_quota + ? >= total_quota THEN 'full' ELSE 'available' END
+            status = CASE
+              WHEN status = 'offline' THEN 'offline'
+              WHEN booked_quota + ? >= total_quota THEN 'full'
+              ELSE 'available'
+            END
         WHERE id = ?
       `,
       ).run(quantity, quantity, inv.id);
@@ -324,8 +391,36 @@ app.post("/api/orders", (req, res) => {
         )
         .get(item_id, date);
       if (!inv) throw new Error("该日期暂无房");
+
+      const hsDailyStats = db
+        .prepare(
+          `
+        SELECT COALESCE(SUM(o.quantity * r.capacity), 0) as used_capacity
+        FROM orders o
+        LEFT JOIN homestay_rooms r ON o.item_id = r.id
+        WHERE o.item_type = 'homestay' AND r.homestay_id = ? AND o.date = ?
+          AND o.status IN ('reserved', 'paid', 'verified')
+      `,
+        )
+        .get(room.homestay_id, date);
+      const newCapacityUsed =
+        hsDailyStats.used_capacity + quantity * room.capacity;
+
+      const hsTotalCapacity = db
+        .prepare(
+          `
+        SELECT COALESCE(SUM(total_rooms * capacity), 0) as total
+        FROM homestay_rooms WHERE homestay_id = ?
+      `,
+        )
+        .get(room.homestay_id).total;
+      if (newCapacityUsed > hsTotalCapacity) {
+        throw new Error("该民宿当日客流承载已达上限");
+      }
+
       if (
         inv.status === "full" ||
+        inv.status === "offline" ||
         inv.booked_rooms + quantity > inv.total_rooms
       ) {
         throw new Error("该日期房型已满");
@@ -334,7 +429,11 @@ app.post("/api/orders", (req, res) => {
         `
         UPDATE homestay_inventories
         SET booked_rooms = booked_rooms + ?,
-            status = CASE WHEN booked_rooms + ? >= total_rooms THEN 'full' ELSE 'available' END
+            status = CASE
+              WHEN status = 'offline' THEN 'offline'
+              WHEN booked_rooms + ? >= total_rooms THEN 'full'
+              ELSE 'available'
+            END
         WHERE id = ?
       `,
       ).run(quantity, quantity, inv.id);
@@ -342,7 +441,7 @@ app.post("/api/orders", (req, res) => {
       const session = db
         .prepare(
           `
-        SELECT s.*, a.name as a_name, a.price
+        SELECT s.*, a.name as a_name, a.price, a.capacity_per_session
         FROM activity_sessions s LEFT JOIN activities a ON s.activity_id = a.id
         WHERE s.id = ?
       `,
@@ -352,17 +451,39 @@ app.post("/api/orders", (req, res) => {
       itemName = session.a_name;
       unitPrice = session.price;
 
+      const actDailyStats = db
+        .prepare(
+          `
+        SELECT COALESCE(SUM(o.quantity), 0) as used
+        FROM orders o
+        LEFT JOIN activity_sessions s ON o.item_id = s.id
+        WHERE o.item_type = 'activity' AND s.activity_id = ? AND s.date = ?
+          AND o.status IN ('reserved', 'paid', 'verified')
+      `,
+        )
+        .get(session.activity_id, session.date);
+      const actDailyUsed = actDailyStats.used + quantity;
+      const actDailyCapacity = session.capacity_per_session * 2;
+
       if (
         session.status === "full" ||
+        session.status === "offline" ||
         session.booked_quota + quantity > session.total_quota
       ) {
         throw new Error("该场次名额已满");
+      }
+      if (actDailyUsed > actDailyCapacity) {
+        throw new Error("该活动当日客流承载已达上限");
       }
       db.prepare(
         `
         UPDATE activity_sessions
         SET booked_quota = booked_quota + ?,
-            status = CASE WHEN booked_quota + ? >= total_quota THEN 'full' ELSE 'available' END
+            status = CASE
+              WHEN status = 'offline' THEN 'offline'
+              WHEN booked_quota + ? >= total_quota THEN 'full'
+              ELSE 'available'
+            END
         WHERE id = ?
       `,
       ).run(quantity, quantity, session.id);
@@ -479,35 +600,12 @@ app.post("/api/orders/:id/cancel", (req, res) => {
     db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(
       order.id,
     );
-
-    if (order.item_type === "spot") {
-      db.prepare(
-        `
-        UPDATE spot_inventories
-        SET booked_quota = MAX(0, booked_quota - ?),
-            status = CASE WHEN booked_quota - ? < total_quota THEN 'available' ELSE status END
-        WHERE spot_id = ? AND date = ?
-      `,
-      ).run(order.quantity, order.quantity, order.item_id, order.date);
-    } else if (order.item_type === "homestay") {
-      db.prepare(
-        `
-        UPDATE homestay_inventories
-        SET booked_rooms = MAX(0, booked_rooms - ?),
-            status = CASE WHEN booked_rooms - ? < total_rooms THEN 'available' ELSE status END
-        WHERE room_id = ? AND date = ?
-      `,
-      ).run(order.quantity, order.quantity, order.item_id, order.date);
-    } else if (order.item_type === "activity") {
-      db.prepare(
-        `
-        UPDATE activity_sessions
-        SET booked_quota = MAX(0, booked_quota - ?),
-            status = CASE WHEN booked_quota - ? < total_quota THEN 'available' ELSE status END
-        WHERE id = ?
-      `,
-      ).run(order.quantity, order.quantity, order.item_id);
-    }
+    releaseInventory(
+      order.item_type,
+      order.item_id,
+      order.date,
+      order.quantity,
+    );
   });
   tx();
   res.json({ ok: true });
@@ -752,6 +850,7 @@ app.post("/api/reviews", (req, res) => {
 
 app.get("/api/stats/overview", (req, res) => {
   expireReservedOrders();
+  const todayStr = new Date().toISOString().split("T")[0];
   const activeCodes = db
     .prepare("SELECT COUNT(*) as c FROM tour_codes WHERE status = 'active'")
     .get().c;
@@ -764,22 +863,59 @@ app.get("/api/stats/overview", (req, res) => {
   const verifiedOrders = db
     .prepare("SELECT COUNT(*) as c FROM orders WHERE status = 'verified'")
     .get().c;
+  const cancelledOrders = db
+    .prepare("SELECT COUNT(*) as c FROM orders WHERE status = 'cancelled'")
+    .get().c;
+  const expiredOrders = db
+    .prepare("SELECT COUNT(*) as c FROM orders WHERE status = 'expired'")
+    .get().c;
+  const reservedOrders = db
+    .prepare("SELECT COUNT(*) as c FROM orders WHERE status = 'reserved'")
+    .get().c;
   const totalRevenue = db
     .prepare(
       "SELECT COALESCE(SUM(total_price), 0) as s FROM orders WHERE status IN ('paid', 'verified')",
     )
     .get().s;
 
+  const conversionBase = totalOrders - cancelledOrders;
   const conversion =
-    totalOrders > 0 ? Math.round((paidOrders / totalOrders) * 100) : 0;
+    conversionBase > 0 ? Math.round((paidOrders / conversionBase) * 100) : 0;
+
+  const verifyBaseOrders = db
+    .prepare(
+      `
+    SELECT COUNT(*) as c FROM orders
+    WHERE (status = 'verified')
+       OR (status = 'expired' AND paid_at IS NOT NULL)
+       OR (status = 'paid' AND date IS NOT NULL AND date < ?)
+  `,
+    )
+    .get(todayStr).c;
+  const expiredPaid = db
+    .prepare(
+      `SELECT COUNT(*) as c FROM orders WHERE status = 'expired' AND paid_at IS NOT NULL`,
+    )
+    .get().c;
+  const pastPaidUnverified = db
+    .prepare(
+      `SELECT COUNT(*) as c FROM orders WHERE status = 'paid' AND date IS NOT NULL AND date < ?`,
+    )
+    .get(todayStr).c;
+  const verifyDenominator = verifiedOrders + expiredPaid + pastPaidUnverified;
   const verifyRate =
-    paidOrders > 0 ? Math.round((verifiedOrders / paidOrders) * 100) : 0;
+    verifyDenominator > 0
+      ? Math.round((verifiedOrders / verifyDenominator) * 100)
+      : 0;
 
   res.json({
     active_codes: activeCodes,
     total_orders: totalOrders,
+    reserved_orders: reservedOrders,
     paid_orders: paidOrders,
     verified_orders: verifiedOrders,
+    cancelled_orders: cancelledOrders,
+    expired_orders: expiredOrders,
     conversion_rate: conversion,
     verify_rate: verifyRate,
     total_revenue: totalRevenue,

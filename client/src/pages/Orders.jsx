@@ -73,6 +73,8 @@ export default function Orders() {
           { k: "reserved", n: "待支付" },
           { k: "paid", n: "待核销" },
           { k: "verified", n: "已完成" },
+          { k: "expired", n: "已过期" },
+          { k: "cancelled", n: "已取消" },
         ].map((t) => (
           <button
             key={t.k}

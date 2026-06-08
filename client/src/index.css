@@ -704,6 +704,12 @@ textarea {
   font-size: 10px;
   color: var(--text-light);
 }
+.date-chip.full {
+  color: var(--text-lighter);
+  text-decoration: line-through;
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 
 .time-slot {
   display: grid;

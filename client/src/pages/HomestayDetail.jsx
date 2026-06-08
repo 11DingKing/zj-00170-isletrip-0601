@@ -190,10 +190,11 @@ export default function HomestayDetail() {
                 return (
                   <button
                     key={inv.date}
-                    className={`date-chip ${selDate === inv.date ? "active" : ""}`}
-                    onClick={() => setSelDate(inv.date)}
+                    className={`date-chip ${selDate === inv.date ? "active" : ""} ${inv.status === "full" ? "full" : ""}`}
+                    onClick={() =>
+                      inv.status !== "full" && setSelDate(inv.date)
+                    }
                     disabled={inv.status === "full"}
-                    style={{ opacity: inv.status === "full" ? 0.5 : 1 }}
                   >
                     <div className="d">{d.m}</div>
                     <div className="m">
